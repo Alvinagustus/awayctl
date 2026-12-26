@@ -1,0 +1,10 @@
+[package]
+name = "awayctl-sys"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+thiserror.workspace = true

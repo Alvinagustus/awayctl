@@ -1,0 +1,159 @@
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::audit::DEFAULT_WARN_LAYERS;
+use crate::config::DEFAULT_WORKER_CONFIG_PATH;
+use crate::metadata::DEFAULT_HELD_JSON_PATH;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "awayctl",
+    version,
+    about = "Live /dev/virtax-control ABI v2 put_away control plane for Virtax hosts"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Show node-wide HELD summary, worker.toml put_away config, and memory PSI
+    Status(StatusArgs),
+    /// Show per-VM / per-region RAM (held), swap (away), and CoW attribution
+    Top(TopArgs),
+    /// Show deduplicated per-layer HOLDS(8) runs, refcounts, and CoW classification
+    Layers(LayersArgs),
+    /// Audit orphan regions, active swap holders, unmatched regions, and layer depth
+    Audit(AuditArgs),
+    /// Atomically update live put_away keep ceiling with zero worker drain
+    Keep(KeepArgs),
+    /// Closed-loop PSI + swap-room hysteresis controller for adaptive keep tuning
+    Watch(WatchArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]
+    pub worker_config: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum TopSort {
+    #[default]
+    Total,
+    Held,
+    Away,
+    Unique,
+}
+
+#[derive(Debug, Args)]
+pub struct TopArgs {
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    #[arg(long, value_enum, default_value_t = TopSort::Total)]
+    pub sort: TopSort,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LayersArgs {
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    #[arg(long)]
+    pub shared_only: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditArgs {
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    #[arg(long)]
+    pub drain_check: bool,
+
+    #[arg(long, default_value_t = DEFAULT_WARN_LAYERS)]
+    pub warn_layers: usize,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// New keep memory ceiling (e.g., 256MiB, 4GiB, or raw integer bytes)
+    #[arg(required_unless_present = "disable")]
+    pub size: Option<String>,
+
+    #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]
+    pub worker_config: PathBuf,
+
+    #[arg(long)]
+    pub backing_file: Option<String>,
+
+    /// Explicitly pass an empty backing file path to disable put_away
+    #[arg(long, conflicts_with_all = ["size", "backing_file"])]
+    pub disable: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct WatchArgs {
+    #[arg(long)]
+    pub min_keep: String,
+
+    #[arg(long)]
+    pub max_keep: String,
+
+    /// Starting keep ceiling (defaults to worker.toml keep, clamped to [min-keep, max-keep])
+    #[arg(long)]
+    pub initial_keep: Option<String>,
+
+    #[arg(long, default_value = "128MiB")]
+    pub step: String,
+
+    #[arg(long, default_value_t = 10.0)]
+    pub psi_high: f64,
+
+    #[arg(long, default_value_t = 1.0)]
+    pub psi_low: f64,
+
+    #[arg(long, default_value = "256MiB")]
+    pub min_room: String,
+
+    /// Cooldown seconds between keep updates
+    #[arg(long, default_value_t = 10)]
+    pub cooldown: u64,
+
+    /// Poll interval in seconds
+    #[arg(long, default_value_t = 1)]
+    pub interval: u64,
+
+    #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]
+    pub worker_config: PathBuf,
+
+    #[arg(long)]
+    pub backing_file: Option<String>,
+
+    #[arg(long)]
+    pub log_file: Option<PathBuf>,
+
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}

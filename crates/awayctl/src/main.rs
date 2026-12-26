@@ -1,0 +1,194 @@
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use anyhow::Result;
+use awayctl::attribution::{build_attribution, sort_regions};
+use awayctl::audit::run_audit;
+use awayctl::bytes::parse_bytes;
+use awayctl::cli::{Cli, Command};
+use awayctl::config::load_worker_config;
+use awayctl::metadata::load_held_json_or_empty;
+use awayctl::output::{
+    print_audit_human, print_json, print_keep_human, print_layers_human, print_status_human,
+    print_top_human, StatusOutput,
+};
+use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
+use awayctl::watch::{resolve_initial_keep, run_watch, WatchConfig};
+use awayctl::{execute_keep, resolve_backing_file};
+use awayctl_sys::{DeviceControl, VirtaxControl};
+use clap::Parser;
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let control = DeviceControl::open_default()?;
+
+    match cli.command {
+        Command::Status(args) => {
+            let held = control.held()?;
+            let mut warnings = Vec::new();
+            let worker_put_away = match load_worker_config(&args.worker_config) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    warnings.push(err.to_string());
+                    eprintln!("warning: {err}");
+                    None
+                }
+            };
+            let psi = read_memory_psi(Path::new(DEFAULT_PSI_MEMORY_PATH))?;
+            let status = StatusOutput {
+                abi_version: control.abi_version(),
+                held,
+                worker_put_away,
+                psi,
+                warnings,
+            };
+            if args.json {
+                print_json(&status)?;
+            } else {
+                print_status_human(&status);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Top(args) => {
+            let (meta, warning) = load_held_json_or_empty(&args.held_json);
+            let mut warnings = Vec::new();
+            if let Some(w) = warning {
+                eprintln!("warning: {w}");
+                warnings.push(w);
+            }
+            let mut report = build_attribution(&control, &meta, warnings)?;
+            sort_regions(&mut report.regions, args.sort);
+            if args.json {
+                print_json(&report)?;
+            } else {
+                print_top_human(&report);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Layers(args) => {
+            let (meta, warning) = load_held_json_or_empty(&args.held_json);
+            let mut warnings = Vec::new();
+            if let Some(w) = warning {
+                eprintln!("warning: {w}");
+                warnings.push(w);
+            }
+            let mut report = build_attribution(&control, &meta, warnings)?;
+            if args.shared_only {
+                report.layers.retain(|l| l.is_shared);
+            }
+            if args.json {
+                print_json(&report)?;
+            } else {
+                print_layers_human(&report, args.shared_only);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Audit(args) => {
+            let (meta, warning) = load_held_json_or_empty(&args.held_json);
+            let mut warnings = Vec::new();
+            if let Some(w) = warning {
+                eprintln!("warning: {w}");
+                warnings.push(w);
+            }
+            let report = run_audit(&control, &meta, args.warn_layers, warnings)?;
+            if args.json {
+                print_json(&report)?;
+            } else {
+                print_audit_human(&report);
+            }
+            if args.drain_check && !report.drain_ready {
+                return Ok(ExitCode::from(2));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Keep(args) => {
+            let (backing_file, worker_cfg, warning) = resolve_backing_file(
+                &args.worker_config,
+                args.backing_file.as_deref(),
+                args.disable,
+            )?;
+            if let Some(w) = warning {
+                eprintln!("{w}");
+            }
+            let requested_keep = if args.disable {
+                0
+            } else {
+                let raw = args.size.as_deref().unwrap_or_default();
+                parse_bytes(raw)?
+            };
+            let previous_keep = worker_cfg.and_then(|c| c.keep_bytes);
+            let result = execute_keep(
+                &control,
+                &backing_file,
+                requested_keep,
+                previous_keep,
+                args.disable,
+            )?;
+            if args.json {
+                print_json(&result)?;
+            } else {
+                print_keep_human(&result);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Watch(args) => {
+            let min_keep_bytes = parse_bytes(&args.min_keep)?;
+            let max_keep_bytes = parse_bytes(&args.max_keep)?;
+            let step_bytes = parse_bytes(&args.step)?;
+            let min_room_bytes = parse_bytes(&args.min_room)?;
+
+            let cfg = WatchConfig {
+                min_keep_bytes,
+                max_keep_bytes,
+                step_bytes,
+                psi_high: args.psi_high,
+                psi_low: args.psi_low,
+                min_room_bytes,
+                cooldown: Duration::from_secs(args.cooldown),
+                interval: Duration::from_secs(args.interval),
+                dry_run: args.dry_run,
+            };
+            cfg.validate()?;
+
+            let (backing_file, worker_cfg, warning) =
+                resolve_backing_file(&args.worker_config, args.backing_file.as_deref(), false)?;
+            if let Some(w) = warning {
+                eprintln!("{w}");
+            }
+            let explicit_initial = args.initial_keep.as_deref().map(parse_bytes).transpose()?;
+            let initial_keep = resolve_initial_keep(
+                explicit_initial,
+                worker_cfg.and_then(|c| c.keep_bytes),
+                min_keep_bytes,
+                max_keep_bytes,
+            );
+
+            run_watch(
+                &control,
+                &backing_file,
+                initial_keep,
+                Path::new(DEFAULT_PSI_MEMORY_PATH),
+                args.log_file.as_deref(),
+                args.json,
+                cfg,
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
