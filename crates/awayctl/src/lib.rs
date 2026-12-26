@@ -80,8 +80,14 @@ pub fn execute_keep(
     previous_keep_bytes: Option<u64>,
     disabled: bool,
 ) -> Result<KeepOutput> {
+    if disabled && !backing_file.is_empty() {
+        bail!("refusing non-empty backing file path when disabled=true");
+    }
     if !disabled && backing_file.is_empty() {
         bail!("refusing empty backing file path unless disabled=true");
+    }
+    if !disabled && requested_keep_bytes == Some(awayctl_sys::NO_LIMIT) {
+        bail!("refusing u64::MAX keep ceiling; pass --disable to remove the keep limit");
     }
     let keep_arg = if disabled { None } else { requested_keep_bytes };
     let res = control.put_away(backing_file, keep_arg)?;
@@ -181,6 +187,15 @@ mod tests {
     fn execute_keep_rejects_empty_path_unless_disabled() {
         let mock = MockControl::default();
         assert!(execute_keep(&mock, "", Some(256 * 1024 * 1024), None, false).is_err());
+        assert!(execute_keep(&mock, "/var/lib/virtax/away/memory", None, None, true).is_err());
+        assert!(execute_keep(
+            &mock,
+            "/var/lib/virtax/away/memory",
+            Some(awayctl_sys::NO_LIMIT),
+            None,
+            false
+        )
+        .is_err());
         assert!(mock.with_put_away_calls().is_empty());
 
         let dis = execute_keep(&mock, "", None, None, true).unwrap();

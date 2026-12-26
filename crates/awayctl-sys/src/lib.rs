@@ -280,34 +280,47 @@ fn is_enospc(err: &SysError) -> bool {
     )
 }
 
+fn next_holds_capacity(
+    layer: &str,
+    capacity: usize,
+    count_u64: u64,
+    attempt: usize,
+) -> Result<usize, SysError> {
+    if count_u64 > HOLDS_MAX_CAPACITY as u64 {
+        return Err(SysError::HoldsBufferExhausted {
+            layer: layer.to_string(),
+            attempts: attempt + 1,
+            needed: count_u64,
+        });
+    }
+    let grown = if count_u64 > capacity as u64 {
+        count_u64 as usize
+    } else {
+        capacity.saturating_mul(4).min(HOLDS_MAX_CAPACITY)
+    };
+    if grown <= capacity {
+        return Err(SysError::HoldsBufferExhausted {
+            layer: layer.to_string(),
+            attempts: attempt + 1,
+            needed: count_u64.max(capacity as u64 + 1),
+        });
+    }
+    Ok(grown)
+}
+
 fn holds_with_retry<F>(layer: &str, mut fetch: F) -> Result<LayerHolds, SysError>
 where
     F: FnMut(&mut [AbiPages]) -> Result<(u64, u32, bool), SysError>,
 {
     let mut capacity = HOLDS_INITIAL_CAPACITY;
 
-    for _attempt in 0..HOLDS_MAX_ATTEMPTS {
+    for attempt in 0..HOLDS_MAX_ATTEMPTS {
         let mut buf = vec![AbiPages::default(); capacity];
         let (count_u64, failure, enospc) = fetch(&mut buf)?;
 
         if enospc {
             // virtax_host.ko copies exact run count into `req.count` on -ENOSPC (c/control.c:116).
-            let grown = if count_u64 > capacity as u64 {
-                usize::try_from(count_u64)
-                    .ok()
-                    .unwrap_or(HOLDS_MAX_CAPACITY)
-                    .min(HOLDS_MAX_CAPACITY)
-            } else {
-                capacity.saturating_mul(4).min(HOLDS_MAX_CAPACITY)
-            };
-            if grown <= capacity {
-                return Err(SysError::HoldsBufferExhausted {
-                    layer: layer.to_string(),
-                    attempts: HOLDS_MAX_ATTEMPTS,
-                    needed: count_u64.max(capacity as u64 + 1),
-                });
-            }
-            capacity = grown;
+            capacity = next_holds_capacity(layer, capacity, count_u64, attempt)?;
             continue;
         }
 
@@ -319,18 +332,7 @@ where
         }
 
         if count_u64 > buf.len() as u64 {
-            let grown = usize::try_from(count_u64)
-                .ok()
-                .unwrap_or(HOLDS_MAX_CAPACITY)
-                .min(HOLDS_MAX_CAPACITY);
-            if grown <= capacity {
-                return Err(SysError::HoldsBufferExhausted {
-                    layer: layer.to_string(),
-                    attempts: HOLDS_MAX_ATTEMPTS,
-                    needed: count_u64,
-                });
-            }
-            capacity = grown;
+            capacity = next_holds_capacity(layer, capacity, count_u64, attempt)?;
             continue;
         }
 
@@ -502,11 +504,12 @@ impl VirtaxControl for MockControl {
         backing_file: &str,
         keep_bytes: Option<u64>,
     ) -> Result<PutAwayResult, SysError> {
+        let normalized = keep_bytes.filter(|&k| k != NO_LIMIT);
         self.put_away_calls
             .borrow_mut()
-            .push((backing_file.to_string(), keep_bytes));
+            .push((backing_file.to_string(), normalized));
         Ok(PutAwayResult {
-            keeping_bytes: keep_bytes,
+            keeping_bytes: normalized,
             room_bytes: self.held.room,
             latency_us: self.put_away_latency_us,
         })
@@ -687,5 +690,22 @@ mod tests {
 
         assert_eq!(fallback_caps, vec![4096, 16384]);
         assert_eq!(res2.total_bytes, 4096);
+
+        // Immediately bail on attempt 1 when kernel reports count > HOLDS_MAX_CAPACITY.
+        let mut oversized_calls = 0usize;
+        let err = holds_with_retry("lay-huge", |_buf| {
+            oversized_calls += 1;
+            Ok((HOLDS_MAX_CAPACITY as u64 + 1, 0, true))
+        })
+        .unwrap_err();
+        assert_eq!(oversized_calls, 1);
+        assert!(matches!(
+            err,
+            SysError::HoldsBufferExhausted {
+                attempts: 1,
+                needed,
+                ..
+            } if needed == HOLDS_MAX_CAPACITY as u64 + 1
+        ));
     }
 }

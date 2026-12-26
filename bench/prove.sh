@@ -168,6 +168,7 @@ with open(path, "w", encoding="utf-8") as f:
 PYEOF
   fi
 
+  sudo rm -f "$TMP_DIR/psi-probe.bin" 2>/dev/null || true
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT INT TERM
@@ -350,20 +351,23 @@ WATCH_PID=$!
 # Let watch perform at least one idle relax + cooldown first, then trigger bounded cgroup memory reclaim.
 sleep 3
 sudo systemd-run --scope -p MemoryHigh=4M -p MemoryMax=16M -- python3 -c '
-import os, time
+import os, sys, time
+p = sys.argv[1]
 end = time.time() + 5.0
 buf = bytearray(6 * 1024 * 1024)
-p = "/tmp/awayctl-psi-probe.bin"
-with open(p, "wb") as f:
-    f.write(b"\x5a" * (24 * 1024 * 1024))
-while time.time() < end:
-    with open(p, "rb") as f:
-        while f.read(1024 * 1024):
-            pass
-    for i in range(0, len(buf), 4096):
-        buf[i] = (buf[i] + 1) & 0xff
-os.remove(p)
-' >/dev/null 2>&1 || true
+try:
+    with open(p, "wb") as f:
+        f.write(b"\x5a" * (24 * 1024 * 1024))
+    while time.time() < end:
+        with open(p, "rb") as f:
+            while f.read(1024 * 1024):
+                pass
+        for i in range(0, len(buf), 4096):
+            buf[i] = (buf[i] + 1) & 0xff
+finally:
+    if os.path.exists(p):
+        os.unlink(p)
+' "$TMP_DIR/psi-probe.bin" >/dev/null 2>&1 || true
 wait "$WATCH_PID"
 WATCH_EXIT=$?
 WATCH_PID=""
