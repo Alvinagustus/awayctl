@@ -8,6 +8,8 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 <sub>Live run on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 9 us with zero VM restarts and zero <code>-EBUSY</code> errors.</sub>
 
+**Demo video (2:34):** [Watch on YouTube](https://youtu.be/zVQCIzUI_Sw)
+
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). No kernel patches, no external daemons: just a standalone Rust CLI talking directly to stock `virtax_host.ko` (ABI 2+).
 
 - **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`2.64 ms` under heavy writeback, `6 us` when relaxing).
