@@ -4,7 +4,7 @@ pub mod error;
 pub use abi::{
     AbiHeld, AbiHolds, AbiListed, AbiPages, AbiPutAway, AbiRegions, ABI_VERSION_PATH,
     CONTROL_DEVICE_PATH, IOCTL_HELD, IOCTL_HOLDS, IOCTL_PUT_AWAY, IOCTL_REGIONS, MIN_ABI_VERSION,
-    MOST_LAYERS, NAME_LEN, PAGE_SIZE, PATH_LEN,
+    MOST_LAYERS, NAME_LEN, NO_LIMIT, PAGE_SIZE, PATH_LEN,
 };
 pub use error::SysError;
 
@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-const REGIONS_PAGE_CAPACITY: usize = 256;
+const REGIONS_PAGE_CAPACITY: usize = 4096;
 const REGIONS_MAX_PAGES: usize = 256;
 const HOLDS_INITIAL_CAPACITY: usize = 4096;
 const HOLDS_MAX_CAPACITY: usize = 1_048_576;
@@ -105,10 +105,10 @@ pub struct LayerHolds {
     pub total_bytes: u64,
 }
 
-/// Result of `IOCTL_PUT_AWAY`.
+/// Result of `IOCTL_PUT_AWAY`. `keeping_bytes` is `None` when kernel reports `NO_LIMIT` (`u64::MAX`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutAwayResult {
-    pub keeping_bytes: u64,
+    pub keeping_bytes: Option<u64>,
     pub room_bytes: u64,
     pub latency_us: u64,
 }
@@ -118,7 +118,11 @@ pub trait VirtaxControl {
     fn held(&self) -> Result<HostHeld, SysError>;
     fn regions(&self) -> Result<RegionsSnapshot, SysError>;
     fn holds(&self, layer: &str) -> Result<LayerHolds, SysError>;
-    fn put_away(&self, backing_file: &str, keep_bytes: u64) -> Result<PutAwayResult, SysError>;
+    fn put_away(
+        &self,
+        backing_file: &str,
+        keep_bytes: Option<u64>,
+    ) -> Result<PutAwayResult, SysError>;
 }
 
 /// Read and verify `/sys/module/virtax_host/parameters/abi >= 2`.
@@ -278,29 +282,34 @@ fn is_enospc(err: &SysError) -> bool {
 
 fn holds_with_retry<F>(layer: &str, mut fetch: F) -> Result<LayerHolds, SysError>
 where
-    F: FnMut(&mut [AbiPages]) -> Result<(u64, u32), SysError>,
+    F: FnMut(&mut [AbiPages]) -> Result<(u64, u32, bool), SysError>,
 {
     let mut capacity = HOLDS_INITIAL_CAPACITY;
 
     for _attempt in 0..HOLDS_MAX_ATTEMPTS {
         let mut buf = vec![AbiPages::default(); capacity];
-        let (count_u64, failure) = match fetch(&mut buf) {
-            Ok(pair) => pair,
-            Err(err) if is_enospc(&err) => {
-                // virtax_host.ko returns -ENOSPC when a layer has more physical runs than capacity.
-                let grown = capacity.saturating_mul(4).min(HOLDS_MAX_CAPACITY);
-                if grown <= capacity {
-                    return Err(SysError::HoldsBufferExhausted {
-                        layer: layer.to_string(),
-                        attempts: HOLDS_MAX_ATTEMPTS,
-                        needed: capacity as u64 + 1,
-                    });
-                }
-                capacity = grown;
-                continue;
+        let (count_u64, failure, enospc) = fetch(&mut buf)?;
+
+        if enospc {
+            // virtax_host.ko copies exact run count into `req.count` on -ENOSPC (c/control.c:116).
+            let grown = if count_u64 > capacity as u64 {
+                usize::try_from(count_u64)
+                    .ok()
+                    .unwrap_or(HOLDS_MAX_CAPACITY)
+                    .min(HOLDS_MAX_CAPACITY)
+            } else {
+                capacity.saturating_mul(4).min(HOLDS_MAX_CAPACITY)
+            };
+            if grown <= capacity {
+                return Err(SysError::HoldsBufferExhausted {
+                    layer: layer.to_string(),
+                    attempts: HOLDS_MAX_ATTEMPTS,
+                    needed: count_u64.max(capacity as u64 + 1),
+                });
             }
-            Err(err) => return Err(err),
-        };
+            capacity = grown;
+            continue;
+        }
 
         if failure != 0 {
             return Err(SysError::KernelFailure {
@@ -312,7 +321,6 @@ where
         if count_u64 > buf.len() as u64 {
             let grown = usize::try_from(count_u64)
                 .ok()
-                .and_then(|n| n.checked_next_power_of_two())
                 .unwrap_or(HOLDS_MAX_CAPACITY)
                 .min(HOLDS_MAX_CAPACITY);
             if grown <= capacity {
@@ -406,16 +414,23 @@ impl VirtaxControl for DeviceControl {
                 failure: 0,
                 reserved: 0,
             };
-            self.issue_ioctl("HOLDS", IOCTL_HOLDS, &mut req)?;
-            Ok((req.count, req.failure))
+            match self.issue_ioctl("HOLDS", IOCTL_HOLDS, &mut req) {
+                Ok(()) => Ok((req.count, req.failure, false)),
+                Err(err) if is_enospc(&err) => Ok((req.count, req.failure, true)),
+                Err(err) => Err(err),
+            }
         })
     }
 
-    fn put_away(&self, backing_file: &str, keep_bytes: u64) -> Result<PutAwayResult, SysError> {
+    fn put_away(
+        &self,
+        backing_file: &str,
+        keep_bytes: Option<u64>,
+    ) -> Result<PutAwayResult, SysError> {
         let into = encode_path(backing_file)?;
         let mut req = AbiPutAway {
             into,
-            keep: keep_bytes,
+            keep: keep_bytes.unwrap_or(NO_LIMIT),
             keeping: 0,
             room: 0,
             failure: 0,
@@ -433,7 +448,7 @@ impl VirtaxControl for DeviceControl {
         }
 
         Ok(PutAwayResult {
-            keeping_bytes: req.keeping,
+            keeping_bytes: (req.keeping != NO_LIMIT).then_some(req.keeping),
             room_bytes: req.room,
             latency_us,
         })
@@ -448,12 +463,12 @@ pub struct MockControl {
     pub kernel_total: Option<u64>,
     pub duplicates_dropped: usize,
     pub holds: BTreeMap<String, LayerHolds>,
-    pub put_away_calls: std::cell::RefCell<Vec<(String, u64)>>,
+    pub put_away_calls: std::cell::RefCell<Vec<(String, Option<u64>)>>,
     pub put_away_latency_us: u64,
 }
 
 impl MockControl {
-    pub fn with_put_away_calls(&self) -> Vec<(String, u64)> {
+    pub fn with_put_away_calls(&self) -> Vec<(String, Option<u64>)> {
         self.put_away_calls.borrow().clone()
     }
 }
@@ -482,7 +497,11 @@ impl VirtaxControl for MockControl {
         })
     }
 
-    fn put_away(&self, backing_file: &str, keep_bytes: u64) -> Result<PutAwayResult, SysError> {
+    fn put_away(
+        &self,
+        backing_file: &str,
+        keep_bytes: Option<u64>,
+    ) -> Result<PutAwayResult, SysError> {
         self.put_away_calls
             .borrow_mut()
             .push((backing_file.to_string(), keep_bytes));
@@ -627,18 +646,13 @@ mod tests {
     }
 
     #[test]
-    fn holds_with_retry_grows_buffer_on_enospc_and_overflow() {
+    fn holds_with_retry_resizes_directly_from_enospc_count_and_falls_back() {
+        // Direct 1x resize using kernel-returned req.count on -ENOSPC.
         let mut capacities = Vec::new();
-        let res = holds_with_retry("lay-big", |buf| {
+        let res = holds_with_retry("lay-exact", |buf| {
             capacities.push(buf.len());
             if capacities.len() == 1 {
-                return Err(SysError::Ioctl {
-                    op: "HOLDS",
-                    source: io::Error::from_raw_os_error(libc::ENOSPC),
-                });
-            }
-            if buf.len() < 20_000 {
-                return Ok((20_000, 0));
+                return Ok((12_345, 0, true));
             }
             buf[0] = AbiPages {
                 from: 0,
@@ -648,12 +662,30 @@ mod tests {
                 from: 16384,
                 size: 4096,
             };
-            Ok((2, 0))
+            Ok((2, 0, false))
         })
         .unwrap();
 
-        assert_eq!(capacities, vec![4096, 16384, 32768]);
+        assert_eq!(capacities, vec![4096, 12_345]);
         assert_eq!(res.runs.len(), 2);
         assert_eq!(res.total_bytes, 12288);
+
+        // Fallback 4x growth if -ENOSPC reports count <= capacity.
+        let mut fallback_caps = Vec::new();
+        let res2 = holds_with_retry("lay-fallback", |buf| {
+            fallback_caps.push(buf.len());
+            if fallback_caps.len() == 1 {
+                return Ok((0, 0, true));
+            }
+            buf[0] = AbiPages {
+                from: 4096,
+                size: 4096,
+            };
+            Ok((1, 0, false))
+        })
+        .unwrap();
+
+        assert_eq!(fallback_caps, vec![4096, 16384]);
+        assert_eq!(res2.total_bytes, 4096);
     }
 }

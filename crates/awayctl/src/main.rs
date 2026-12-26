@@ -126,10 +126,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 eprintln!("{w}");
             }
             let requested_keep = if args.disable {
-                0
+                None
             } else {
                 let raw = args.size.as_deref().unwrap_or_default();
-                parse_bytes(raw)?
+                Some(parse_bytes(raw)?)
             };
             let previous_keep = worker_cfg.and_then(|c| c.keep_bytes);
             let result = execute_keep(
@@ -159,6 +159,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 step_bytes,
                 psi_high: args.psi_high,
                 psi_low: args.psi_low,
+                psi_metric: args.psi_metric,
                 min_room_bytes,
                 cooldown: Duration::from_secs(args.cooldown),
                 interval: Duration::from_secs(args.interval),

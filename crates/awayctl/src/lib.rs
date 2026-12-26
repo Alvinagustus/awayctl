@@ -76,14 +76,14 @@ fn finish_resolve(
 pub fn execute_keep(
     control: &dyn VirtaxControl,
     backing_file: &str,
-    requested_keep_bytes: u64,
+    requested_keep_bytes: Option<u64>,
     previous_keep_bytes: Option<u64>,
     disabled: bool,
 ) -> Result<KeepOutput> {
     if !disabled && backing_file.is_empty() {
         bail!("refusing empty backing file path unless disabled=true");
     }
-    let keep_arg = if disabled { 0 } else { requested_keep_bytes };
+    let keep_arg = if disabled { None } else { requested_keep_bytes };
     let res = control.put_away(backing_file, keep_arg)?;
     Ok(KeepOutput {
         file: backing_file.to_string(),
@@ -144,30 +144,49 @@ mod tests {
         let out = execute_keep(
             &mock,
             "/var/lib/virtax/away/memory",
-            256 * 1024 * 1024,
+            Some(256 * 1024 * 1024),
             Some(4 * 1024 * 1024 * 1024),
             false,
         )
         .unwrap();
-        assert_eq!(out.keeping_bytes, 256 * 1024 * 1024);
+        assert_eq!(out.keeping_bytes, Some(256 * 1024 * 1024));
         assert_eq!(out.latency_us, 42);
         assert!(out.ephemeral);
         assert_eq!(
             mock.with_put_away_calls(),
-            vec![("/var/lib/virtax/away/memory".to_string(), 256 * 1024 * 1024)]
+            vec![(
+                "/var/lib/virtax/away/memory".to_string(),
+                Some(256 * 1024 * 1024)
+            )]
+        );
+
+        let disabled_out = execute_keep(
+            &mock,
+            "",
+            Some(256 * 1024 * 1024),
+            Some(256 * 1024 * 1024),
+            true,
+        )
+        .unwrap();
+        assert!(disabled_out.disabled);
+        assert_eq!(disabled_out.requested_keep_bytes, None);
+        assert_eq!(disabled_out.keeping_bytes, None);
+        assert_eq!(
+            mock.with_put_away_calls().last(),
+            Some(&(String::new(), None))
         );
     }
 
     #[test]
     fn execute_keep_rejects_empty_path_unless_disabled() {
         let mock = MockControl::default();
-        assert!(execute_keep(&mock, "", 256 * 1024 * 1024, None, false).is_err());
+        assert!(execute_keep(&mock, "", Some(256 * 1024 * 1024), None, false).is_err());
         assert!(mock.with_put_away_calls().is_empty());
 
-        let dis = execute_keep(&mock, "", 0, None, true).unwrap();
+        let dis = execute_keep(&mock, "", None, None, true).unwrap();
         assert!(dis.disabled);
-        assert_eq!(dis.keeping_bytes, 0);
-        assert_eq!(mock.with_put_away_calls(), vec![(String::new(), 0)]);
+        assert_eq!(dis.keeping_bytes, None);
+        assert_eq!(mock.with_put_away_calls(), vec![(String::new(), None)]);
     }
 
     #[test]

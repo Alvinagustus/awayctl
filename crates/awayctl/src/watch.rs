@@ -10,6 +10,7 @@ use anyhow::{bail, Context, Result};
 use awayctl_sys::{HostHeld, VirtaxControl};
 use serde::{Deserialize, Serialize};
 
+use crate::cli::PsiMetric;
 use crate::psi::{read_memory_psi, MemoryPsi};
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,7 @@ pub struct WatchConfig {
     pub step_bytes: u64,
     pub psi_high: f64,
     pub psi_low: f64,
+    pub psi_metric: PsiMetric,
     pub min_room_bytes: u64,
     pub cooldown: Duration,
     pub interval: Duration,
@@ -77,6 +79,8 @@ impl WatchAction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WatchDecision {
     pub timestamp_ms: u128,
+    pub psi_metric: PsiMetric,
+    pub psi_value: f64,
     pub psi_full_avg10: f64,
     pub psi_full_total_us: u64,
     pub psi_some_avg10: f64,
@@ -139,7 +143,10 @@ impl WatchController {
         held: &HostHeld,
         current_keep_bytes: u64,
     ) -> WatchDecision {
-        let psi_val = psi.full.avg10;
+        let (psi_label, psi_val) = match self.cfg.psi_metric {
+            PsiMetric::Full => ("psi_full_avg10", psi.full.avg10),
+            PsiMetric::Some => ("psi_some_avg10", psi.some.avg10),
+        };
         let critical_room = self.cfg.min_room_bytes / 2;
         let cooldown_ready = self.cooldown_elapsed(now);
 
@@ -171,7 +178,7 @@ impl WatchController {
                 WatchAction::RoomFloorGuard,
                 current_keep_bytes,
                 format!(
-                    "room {} < min_room {}; blocking tighten despite psi_full_avg10={psi_val:.2}",
+                    "room {} < min_room {}; blocking tighten despite {psi_label}={psi_val:.2}",
                     held.room, self.cfg.min_room_bytes
                 ),
             )
@@ -189,7 +196,7 @@ impl WatchController {
                 WatchAction::Tighten,
                 target,
                 format!(
-                    "psi_full_avg10={psi_val:.2} >= psi_high={:.2}",
+                    "{psi_label}={psi_val:.2} >= psi_high={:.2}",
                     self.cfg.psi_high
                 ),
             )
@@ -201,7 +208,7 @@ impl WatchController {
                 WatchAction::Relax,
                 target,
                 format!(
-                    "psi_full_avg10={psi_val:.2} <= psi_low={:.2}",
+                    "{psi_label}={psi_val:.2} <= psi_low={:.2}",
                     self.cfg.psi_low
                 ),
             )
@@ -209,7 +216,7 @@ impl WatchController {
             (
                 WatchAction::Hold,
                 current_keep_bytes,
-                format!("psi_full_avg10={psi_val:.2} within deadband or keep at bound"),
+                format!("{psi_label}={psi_val:.2} within deadband or keep at bound"),
             )
         };
 
@@ -220,7 +227,9 @@ impl WatchController {
 
         WatchDecision {
             timestamp_ms,
-            psi_full_avg10: psi_val,
+            psi_metric: self.cfg.psi_metric,
+            psi_value: psi_val,
+            psi_full_avg10: psi.full.avg10,
             psi_full_total_us: psi.full.total_us,
             psi_some_avg10: psi.some.avg10,
             in_memory_bytes: held.in_memory,
@@ -284,12 +293,13 @@ pub fn run_watch(
                 current_keep = decision.new_keep_bytes;
                 controller.record_change(now);
             } else {
-                let res = control.put_away(backing_file, decision.new_keep_bytes)?;
+                let res = control.put_away(backing_file, Some(decision.new_keep_bytes))?;
+                let effective_keep = res.keeping_bytes.unwrap_or(decision.new_keep_bytes);
                 decision.applied = true;
                 decision.ioctl_us = Some(res.latency_us);
-                decision.new_keep_bytes = res.keeping_bytes;
+                decision.new_keep_bytes = effective_keep;
                 decision.room_bytes = res.room_bytes;
-                current_keep = res.keeping_bytes;
+                current_keep = effective_keep;
                 controller.record_change(now);
             }
         }
@@ -334,6 +344,7 @@ mod tests {
             step_bytes: 128 * 1024 * 1024,
             psi_high: 10.0,
             psi_low: 1.0,
+            psi_metric: PsiMetric::Full,
             min_room_bytes: 256 * 1024 * 1024,
             cooldown: Duration::from_secs(10),
             interval: Duration::from_secs(1),
@@ -375,6 +386,29 @@ mod tests {
         let d_min = ctrl.evaluate(now, &psi(20.0), &held(512 * 1024 * 1024), 128 * 1024 * 1024);
         assert_eq!(d_min.action, WatchAction::Hold);
         assert_eq!(d_min.new_keep_bytes, 128 * 1024 * 1024);
+    }
+
+    #[test]
+    fn psi_metric_some_evaluates_some_avg10() {
+        let mut cfg = base_config();
+        cfg.psi_metric = PsiMetric::Some;
+        let ctrl = WatchController::new(cfg).unwrap();
+        let now = Instant::now();
+        let sample = MemoryPsi {
+            some: PsiLine {
+                avg10: 12.5,
+                ..Default::default()
+            },
+            full: PsiLine {
+                avg10: 0.0,
+                ..Default::default()
+            },
+        };
+        let d = ctrl.evaluate(now, &sample, &held(512 * 1024 * 1024), 512 * 1024 * 1024);
+        assert_eq!(d.action, WatchAction::Tighten);
+        assert_eq!(d.psi_metric, PsiMetric::Some);
+        assert_eq!(d.psi_value, 12.5);
+        assert!(d.reason.contains("psi_some_avg10"));
     }
 
     #[test]
@@ -488,6 +522,7 @@ mod tests {
             step_bytes: 128 * 1024 * 1024,
             psi_high: 5.0,
             psi_low: 0.5,
+            psi_metric: PsiMetric::Full,
             min_room_bytes: 256 * 1024 * 1024,
             cooldown: Duration::from_secs(2),
             interval: Duration::from_secs(1),

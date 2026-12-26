@@ -21,9 +21,9 @@ Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). No kern
 
 Touching a live hypervisor kernel module requires strict guardrails. `awayctl` enforces four of them by design:
 
-- **Exact backing-file path from disk**: `Away.zig` checks byte-for-byte path equality on `PUT_AWAY(11)`, and there is no getter ioctl. Passing a mismatched path while idle silently reopens the file; passing an empty path disables `put_away`. `awayctl` reads `[own.put_away].file` directly from `/etc/virtax/worker.toml` by default, and rejects `--disable` if combined with `<size>` or `--backing-file`.
+- **Exact backing-file path & `NO_LIMIT` semantics**: `Away.zig` checks byte-for-byte path equality on `PUT_AWAY(11)`, and there is no getter ioctl. Passing a mismatched path while idle silently reopens the file; passing an empty path disables `put_away` only when `keep` is `u64::MAX` (`no_limit`). `awayctl` reads `[own.put_away].file` directly from `/etc/virtax/worker.toml` by default, rejects `--disable` if combined with `<size>` or `--backing-file`, sends `u64::MAX` on `--disable`, and renders `u64::MAX` responses as `unlimited` (`null` in JSON).
 - **`WRITTEN(6)` is never compiled in**: Virtax's `WRITTEN(6)` (`0x7806`) ioctl clears dirty marks and write-protects pages, which breaks live migration. It is completely absent from `awayctl-sys` and guarded by a unit test.
-- **No silent truncation on large layers**: Live testing showed `HOLDS(8)` returns `-ENOSPC` when a layer has more physical page runs than the caller's buffer. `awayctl-sys` automatically grows the `AbiPages` buffer 4x per retry (4,096 up to 1,048,576 entries, capped at 8 attempts) and caps `REGIONS(16)` pagination at 256 pages.
+- **No silent truncation on large layers**: Live testing showed `HOLDS(8)` returns `-ENOSPC` while copying the exact required run count into `req.count`. `awayctl-sys` resizes the `AbiPages` buffer directly to `req.count` on the first retry (with a 4x fallback up to 1,048,576 entries) and queries `REGIONS(16)` in 4,096-entry pages (matching `control.zig`'s `most_listed = 4096`).
 - **Compile-time ABI layout checks**: Every `#[repr(C)]` struct carries `size_of` assertions matching `/usr/src/virtax-host-0.1.21/host.c`, and page-to-byte conversion (`AbiListed.held` / `away` in 4 KiB pages vs `HELD` / `HOLDS` / `PUT_AWAY` in bytes) is isolated inside `awayctl-sys`.
 
 ## Architecture
@@ -62,11 +62,14 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 ```text
 .
 ├── Cargo.toml
+├── .github/workflows/ci.yml  # fmt, clippy, unit tests, and release build CI
 ├── crates/
-│   ├── awayctl-sys/    # ABI 2 ioctl client, layout assertions, MockControl
-│   └── awayctl/        # CLI, held.json CoW attribution, drain audit, watch loop
-└── bench/
-    └── prove.sh        # Automated 3-proof live test harness (writes results/proof.json)
+│   ├── awayctl-sys/          # ABI 2 ioctl client, layout assertions, MockControl
+│   └── awayctl/              # CLI, held.json CoW attribution, drain audit, watch loop
+├── bench/
+│   └── prove.sh              # Automated 3-proof live test harness
+└── results/
+    └── proof.json            # Full raw JSON output from bench/prove.sh on Virtax 0.1.21
 ```
 
 ## Install & quick start
@@ -119,7 +122,7 @@ sudo awayctl watch \
 cargo test --workspace
 ```
 
-All **37 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` buffer growth, CoW attribution math, `--disable` conflicts, audit exit codes, and `watch` hysteresis.
+All **38 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math, `--disable` (`NO_LIMIT`) semantics, audit exit codes, and `watch` hysteresis (`full` and `some` PSI metrics).
 
 ## Commands
 
@@ -132,29 +135,29 @@ Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virta
 | `layers` | Deduplicated `HOLDS(8)` physical runs per layer, cross-region `refcount`, and `shared` vs `unique` classification. |
 | `audit` | Checks active swap holders, global `put_away > 0`, unmapped orphan regions, and deep layer chains. With `--drain-check`, exits `2` on blockers and `0` when clear. |
 | `keep <size>` | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Use `--disable` to explicitly pass an empty path. |
-| `watch` | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-high`, `--psi-low`, `--min-room`, `--cooldown`, `--dry-run`, `--log-file`). |
+| `watch` | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-metric full\|some`, `--psi-high`, `--psi-low`, `--min-room`, `--cooldown`, `--dry-run`, `--log-file`). |
 
 ## Proof, not promises
 
-Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`.
+Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`. The full raw output is committed in [results/proof.json](results/proof.json).
 
-<img src="docs/assets/watch-hysteresis.png" alt="awayctl watch stepping keep from 768 MiB to 1408 MiB across 5 live relax calls and 5 cooldown skips" width="100%">
+<img src="docs/assets/watch-hysteresis.png" alt="awayctl watch hysteresis controller live output" width="100%">
 
-<sub>Proof 3 live run: <code>awayctl watch --initial-keep 768MiB</code> executing 5 live <code>relax</code> calls (6 to 15 us each) interleaved with 5 cooldown skips over 10 seconds, zero thrashing.</sub>
+<sub>Live demo capture of <code>awayctl watch</code> stepping <code>keep</code> with cooldown gating and zero thrashing.</sub>
 
-| Proof | Result | Measured on live Virtax `0.1.21` |
+| Proof | Result | Measured on live Virtax `0.1.21` ([results/proof.json](results/proof.json)) |
 | :--- | :--- | :--- |
-| **1. Zero-drain `keep`** | PASS | `9 us` (`4 GiB -> 256 MiB`), `2.64 ms` (`128 MiB` while 1.40 GiB actively evicting), `6 us` (`4 GiB` relax); 0 restarts, 0 `-EBUSY`, 6/6 VMM PIDs unchanged, heartbeats advancing |
-| **2. CoW attribution & drain audit** | PASS | `665.12 MiB` shared frozen Point layer (`refcount: 2`) + `1.91 GiB` unique = `2.56 GiB` (**0 B** delta vs `HELD(12)`, 0 region drift); `audit --drain-check` exited `2` (6 blockers), then `0` after cleanup |
-| **3. `watch` hysteresis** | PASS | 10 JSONL ticks in 10 s: 5 `relax` transitions (`768 -> 1408 MiB`, `6-15 us`) + 5 `cooldown` skips honoring the 2 s timer |
+| **1. Zero-drain `keep`** | PASS | `16 us` (`4 GiB -> 256 MiB`), `30 us` (`128 MiB` while 1.42 GiB swapped), `5.24 ms` (`4 GiB` relax under active writeback); 0 restarts, 0 `-EBUSY`, 6/6 VMM PIDs unchanged, heartbeats advancing |
+| **2. CoW attribution & drain audit** | PASS | `663.66 MiB` shared frozen Point layer (`refcount: 2`) + `1.91 GiB` unique = `2.56 GiB` (**0 B** delta vs `HELD(12)`, 0 region drift); `audit --drain-check` exited `2` (6 blockers), then `0` after cleanup |
+| **3. `watch` hysteresis** | PASS | 20 JSONL ticks in 20 s (`--psi-metric some`): 2 live `relax` (`768 -> 1024 MiB`, `6-16 us`), 6 live `tighten` (`1024 -> 256 MiB`, `8-14 us` under real kernel reclaim `psi_some_avg10` up to `12.60`), 8 `cooldown` skips, and 4 `hold` ticks at `--min-keep` |
 
 <details>
-<summary>Raw output details from <code>bench/prove.sh</code></summary>
+<summary>Raw output details from <code>results/proof.json</code></summary>
 
-- **MicroVMs**: `prove-hot-1` (`mch_50e5577a92e2843e8824`), `prove-hot-2` (`mch_49efed65ae1d1632265c`), `prove-cold-1` (`mch_f56875a210a400c09506`), `prove-cold-2` (`mch_f09fc6ae6a5f2202afb8`), `prove-sib-1` (`mch_628c2582b77ad8de930f`).
-- **Proof 1**: VMM PIDs stayed identical (`13088`, `13550`, `13591`, `13632`, `13672`, `4763`). Heartbeats advanced `prove-hot-1: 5 -> 14` and `prove-hot-2: 1 -> 9`. `put_away` moved `0 B -> 1,505,755,136 B (1.40 GiB) -> 2,059,771,904 B (1.92 GiB) -> 2,042,138,624 B (1.90 GiB)`. Latencies: `[9, 2643, 6]` us (median `9 us`).
-- **Proof 2**: Point `pnt_ace419ddb734c3d20589`. Shared layer `mch_f56875a210a400c09506.18f4c8884db33b80` held `697,425,920 B` across `region-26` and `region-28`. Unique bytes = `2,047,352,832 B`. Kernel `in_memory + put_away` = `253,468,672 + 2,491,310,080 = 2,744,778,752 B` (`0 B` delta across 6 layers, 5/5 regions).
-- **Proof 3**: `psi_full_avg10 = 0.00 <= 0.50`; `relax` steps `768 -> 896 -> 1024 -> 1152 -> 1280 -> 1408 MiB` with ioctl times `[7, 6, 15, 8, 7]` us.
+- **MicroVMs**: `prove-hot-1` (`mch_35ff52b3bef5a8842c01`), `prove-hot-2` (`mch_c4330591d72f29287457`), `prove-cold-1` (`mch_a3f89cd6d20a8faca4d0`), `prove-cold-2` (`mch_91a5e5bc67a8194cc9ae`), `prove-sib-1` (`mch_76e614b303fb29e2448a`).
+- **Proof 1**: VMM PIDs stayed identical (`13860`, `15576`, `15616`, `15657`, `15697`, `4763`). Heartbeats advanced `prove-hot-1: 5 -> 14` and `prove-hot-2: 1 -> 9`. `put_away` moved `0 B -> 1,522,532,352 B (1.42 GiB) -> 2,051,330,048 B (1.91 GiB) -> 2,049,818,624 B (1.91 GiB)`. Latencies: `[16, 30, 5239]` us (median `30 us`).
+- **Proof 2**: Point `pnt_fe3c4eb9b35eceb257ba`. Shared layer `mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7` held `695,902,208 B` across `region-31` and `region-33`. Unique bytes = `2,050,576,384 B`. Kernel `in_memory + put_away` = `254,509,056 + 2,491,969,536 = 2,746,478,592 B` (`0 B` delta across 6 layers, 5/5 regions).
+- **Proof 3**: Started at `768 MiB` with `--psi-metric some --psi-high 1.0 --psi-low 0.2`: idle `relax` `768 -> 896 -> 1024 MiB` (`6, 16 us`), then bounded cgroup memory reclaim pushed `psi_some_avg10` from `1.45` to `12.60`, triggering 6 live `tighten` steps `1024 -> 896 -> 768 -> 640 -> 512 -> 384 -> 256 MiB` (`9, 9, 9, 9, 8, 14 us`), interleaved with 8 `cooldown` skips and 4 `hold` ticks at `256 MiB`.
 
 </details>
 
@@ -174,8 +177,8 @@ Everything in this repository was written from scratch for the virtax holiday ha
 
 - **Live `keep` is ephemeral**: `awayctl keep` updates kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the change.
 - **Root required**: `/dev/virtax-control` is owned by `root:root` (`0600`).
-- **Writeback lock contention**: Tightening `keep` to `128 MiB` while 1.40 GiB was actively writing out to SSD took `2.64 ms` (vs `9 us` uncontended and `6 us` on relax).
-- **Live PSI threshold**: On a 16 GiB host, Proof 3's 200 MiB burst kept `psi_full_avg10` at `0.00` (exercising live `relax` + `cooldown`); `tighten` transitions under high PSI and critical low-room guards are verified by the offline unit tests.
+- **Writeback lock contention**: Under heavy active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (`2.64-5.24 ms` vs `6-30 us` uncontended).
+- **Room-floor guard under near-zero swap room**: Critical low-room guards (`room < min_room / 2`) are verified by offline unit tests rather than intentionally exhausting the host's 4 GiB swap file.
 
 ## License
 

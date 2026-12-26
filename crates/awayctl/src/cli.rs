@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde::{Deserialize, Serialize};
 
 use crate::audit::DEFAULT_WARN_LAYERS;
 use crate::config::DEFAULT_WORKER_CONFIG_PATH;
@@ -110,6 +111,14 @@ pub struct KeepArgs {
     pub json: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PsiMetric {
+    #[default]
+    Full,
+    Some,
+}
+
 #[derive(Debug, Args)]
 pub struct WatchArgs {
     #[arg(long)]
@@ -130,6 +139,10 @@ pub struct WatchArgs {
 
     #[arg(long, default_value_t = 1.0)]
     pub psi_low: f64,
+
+    /// PSI metric to evaluate against --psi-high and --psi-low (default: full)
+    #[arg(long, value_enum, default_value_t = PsiMetric::Full)]
+    pub psi_metric: PsiMetric,
 
     #[arg(long, default_value = "256MiB")]
     pub min_room: String,

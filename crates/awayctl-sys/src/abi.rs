@@ -4,6 +4,7 @@
 use std::mem::size_of;
 
 pub const PAGE_SIZE: u64 = 4096;
+pub const NO_LIMIT: u64 = u64::MAX;
 pub const MOST_LAYERS: usize = 64;
 pub const NAME_LEN: usize = 64;
 pub const PATH_LEN: usize = 4096;

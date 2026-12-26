@@ -330,24 +330,40 @@ set -e
 
 echo "[proof2] audit --drain-check exit=$AUDIT_EXIT"
 
-echo "[proof3] running closed-loop awayctl watch for 10s starting from --initial-keep 768MiB..."
+echo "[proof3] running closed-loop awayctl watch (20s) with live relax -> PSI pressure tighten -> cooldown..."
 sudo "$AWAYCTL" keep 768MiB --json >/dev/null
 sleep 1
 set +e
-sudo timeout -s INT 10 "$AWAYCTL" watch \
+sudo timeout -s INT 20 "$AWAYCTL" watch \
   --initial-keep 768MiB \
   --min-keep 256MiB \
   --max-keep 4GiB \
   --step 128MiB \
-  --psi-high 5.0 \
-  --psi-low 0.5 \
+  --psi-metric some \
+  --psi-high 1.0 \
+  --psi-low 0.2 \
   --min-room 256MiB \
   --cooldown 2 \
   --interval 1 \
   --json > "$TMP_DIR/p3_watch.jsonl" 2> "$TMP_DIR/p3_watch.stderr" &
 WATCH_PID=$!
-sleep 2
-vx machine exec --no-terminal "$M_HOT1" -- /bin/sh -c "dd if=/dev/urandom of=/mnt/ram/burst bs=1M count=200 2>/dev/null || true" || true
+# Let watch perform at least one idle relax + cooldown first, then trigger bounded cgroup memory reclaim.
+sleep 3
+sudo systemd-run --scope -p MemoryHigh=4M -p MemoryMax=16M -- python3 -c '
+import os, time
+end = time.time() + 5.0
+buf = bytearray(6 * 1024 * 1024)
+p = "/tmp/awayctl-psi-probe.bin"
+with open(p, "wb") as f:
+    f.write(b"\x5a" * (24 * 1024 * 1024))
+while time.time() < end:
+    with open(p, "rb") as f:
+        while f.read(1024 * 1024):
+            pass
+    for i in range(0, len(buf), 4096):
+        buf[i] = (buf[i] + 1) & 0xff
+os.remove(p)
+' >/dev/null 2>&1 || true
 wait "$WATCH_PID"
 WATCH_EXIT=$?
 WATCH_PID=""
@@ -445,9 +461,11 @@ proof2_pass = (
     and p2_audit.get("drain_ready") is False
 )
 
-transition_count = action_counts.get("relax", 0) + action_counts.get("tighten", 0)
+relax_count = action_counts.get("relax", 0)
+tighten_count = action_counts.get("tighten", 0)
+transition_count = relax_count + tighten_count
 cooldown_count = action_counts.get("cooldown", 0)
-proof3_pass = transition_count >= 1 and cooldown_count >= 1
+proof3_pass = tighten_count >= 1 and relax_count >= 1 and cooldown_count >= 1
 
 result = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -516,7 +534,10 @@ result = {
         "pass": proof3_pass,
         "exit_code": watch_exit,
         "initial_keep_bytes": 768 * 1024 * 1024,
+        "psi_metric": "some",
         "event_count": len(watch_events),
+        "tighten_count": tighten_count,
+        "relax_count": relax_count,
         "transition_count": transition_count,
         "cooldown_count": cooldown_count,
         "action_counts": action_counts,

@@ -1,0 +1,7340 @@
+{
+  "generated_at": "2026-12-26T12:33:18.216886+00:00",
+  "host": "full-fern",
+  "abi_version": 2,
+  "machines": {
+    "hot_1": "mch_35ff52b3bef5a8842c01",
+    "hot_2": "mch_c4330591d72f29287457",
+    "cold_1": "mch_a3f89cd6d20a8faca4d0",
+    "cold_2": "mch_91a5e5bc67a8194cc9ae",
+    "sibling_1": "mch_76e614b303fb29e2448a"
+  },
+  "point_id": "pnt_fe3c4eb9b35eceb257ba",
+  "proof_1_zero_drain_keep": {
+    "pass": true,
+    "vmm_pids_before": [
+      "13860",
+      "15576",
+      "15616",
+      "15657",
+      "15697",
+      "4763"
+    ],
+    "vmm_pids_after": [
+      "13860",
+      "15576",
+      "15616",
+      "15657",
+      "15697",
+      "4763"
+    ],
+    "vmm_pids_unchanged": true,
+    "zero_restarts": true,
+    "zero_ebusy": true,
+    "heartbeats": {
+      "hot_1_before": 5,
+      "hot_1_after": 14,
+      "hot_2_before": 1,
+      "hot_2_after": 9,
+      "heartbeats_advanced": true
+    },
+    "keep_calls": {
+      "to_256mib": {
+        "file": "/var/lib/virtax/away/memory",
+        "disabled": false,
+        "previous_keep_bytes": 4294967296,
+        "requested_keep_bytes": 268435456,
+        "keeping_bytes": 268435456,
+        "room_bytes": 4294967296,
+        "latency_us": 16,
+        "ephemeral": true
+      },
+      "to_128mib_while_swapped": {
+        "file": "/var/lib/virtax/away/memory",
+        "disabled": false,
+        "previous_keep_bytes": 4294967296,
+        "requested_keep_bytes": 134217728,
+        "keeping_bytes": 134217728,
+        "room_bytes": 2759852032,
+        "latency_us": 30,
+        "ephemeral": true
+      },
+      "to_4gib_relax": {
+        "file": "/var/lib/virtax/away/memory",
+        "disabled": false,
+        "previous_keep_bytes": 4294967296,
+        "requested_keep_bytes": 4294967296,
+        "keeping_bytes": 4294967296,
+        "room_bytes": 2237317120,
+        "latency_us": 5239,
+        "ephemeral": true
+      }
+    },
+    "uncontended_latency_us": 16,
+    "uncontended_under_1ms": true,
+    "active_eviction_latencies_us": [
+      30,
+      5239
+    ],
+    "all_latencies_us": [
+      16,
+      30,
+      5239
+    ],
+    "min_latency_us": 16,
+    "median_latency_us": 30,
+    "max_latency_us": 5239,
+    "all_under_10ms": true,
+    "put_away_progression_bytes": {
+      "before": 0,
+      "after_256mib": 1522532352,
+      "after_128mib": 2051330048,
+      "after_4gib": 2049818624
+    },
+    "status_before": {
+      "abi_version": 2,
+      "held": {
+        "in_memory": 2002444288,
+        "put_away": 0,
+        "room": 4294967296,
+        "layers": 4,
+        "regions": 4
+      },
+      "worker_put_away": {
+        "file": "/var/lib/virtax/away/memory",
+        "keep_bytes": 4294967296,
+        "size_bytes": 4294967296
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.08,
+          "avg60": 0.48,
+          "avg300": 0.17,
+          "total_us": 653985
+        },
+        "full": {
+          "avg10": 0.08,
+          "avg60": 0.48,
+          "avg300": 0.17,
+          "total_us": 643079
+        }
+      },
+      "warnings": []
+    },
+    "status_after_256mib": {
+      "abi_version": 2,
+      "held": {
+        "in_memory": 481124352,
+        "put_away": 1522532352,
+        "room": 2764046336,
+        "layers": 4,
+        "regions": 4
+      },
+      "worker_put_away": {
+        "file": "/var/lib/virtax/away/memory",
+        "keep_bytes": 4294967296,
+        "size_bytes": 4294967296
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.05,
+          "avg60": 0.45,
+          "avg300": 0.16,
+          "total_us": 653985
+        },
+        "full": {
+          "avg10": 0.05,
+          "avg60": 0.45,
+          "avg300": 0.16,
+          "total_us": 643079
+        }
+      },
+      "warnings": []
+    },
+    "status_after_128mib": {
+      "abi_version": 2,
+      "held": {
+        "in_memory": 130150400,
+        "put_away": 2051330048,
+        "room": 2239442944,
+        "layers": 4,
+        "regions": 4
+      },
+      "worker_put_away": {
+        "file": "/var/lib/virtax/away/memory",
+        "keep_bytes": 4294967296,
+        "size_bytes": 4294967296
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.04,
+          "avg60": 0.43,
+          "avg300": 0.16,
+          "total_us": 653985
+        },
+        "full": {
+          "avg10": 0.04,
+          "avg60": 0.43,
+          "avg300": 0.16,
+          "total_us": 643079
+        }
+      },
+      "warnings": []
+    },
+    "status_after_4gib": {
+      "abi_version": 2,
+      "held": {
+        "in_memory": 348868608,
+        "put_away": 2049818624,
+        "room": 2245148672,
+        "layers": 4,
+        "regions": 4
+      },
+      "worker_put_away": {
+        "file": "/var/lib/virtax/away/memory",
+        "keep_bytes": 4294967296,
+        "size_bytes": 4294967296
+      },
+      "psi": {
+        "some": {
+          "avg10": 0.03,
+          "avg60": 0.42,
+          "avg300": 0.16,
+          "total_us": 653985
+        },
+        "full": {
+          "avg10": 0.03,
+          "avg60": 0.42,
+          "avg300": 0.16,
+          "total_us": 643079
+        }
+      },
+      "warnings": []
+    }
+  },
+  "proof_2_cow_attribution_and_audit": {
+    "pass": true,
+    "shared_layer_count": 1,
+    "total_shared_cow_bytes": 695902208,
+    "total_unique_bytes": 2050576384,
+    "reconciliation_delta_bytes": 0,
+    "region_count_drift": 0,
+    "reconciliation": {
+      "kernel_in_memory_bytes": 254509056,
+      "kernel_put_away_bytes": 2491969536,
+      "kernel_total_bytes": 2746478592,
+      "kernel_room_bytes": 1802997760,
+      "kernel_layers": 6,
+      "kernel_regions": 5,
+      "listed_regions": 5,
+      "duplicates_dropped": 0,
+      "region_count_drift": 0,
+      "sum_region_held_bytes": 110231552,
+      "sum_region_away_bytes": 1940344832,
+      "sum_region_resident_bytes": 2050576384,
+      "distinct_layers_queried": 6,
+      "dedup_holds_bytes": 2746478592,
+      "holds_vs_kernel_delta_bytes": 0
+    },
+    "top_summary": {
+      "regions": [
+        {
+          "region": "region-32",
+          "machine_id": "mch_91a5e5bc67a8194cc9ae",
+          "mapped_in_metadata": true,
+          "own": "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7",
+          "memory": "virtax-mch_91a5e5bc67a8194cc9ae",
+          "size_bytes": 1073741824,
+          "held_bytes": 80052224,
+          "away_bytes": 655798272,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 735850496,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 735850496,
+          "layer_depth": 1,
+          "layers": [
+            "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7"
+          ]
+        },
+        {
+          "region": "region-30",
+          "machine_id": "mch_c4330591d72f29287457",
+          "mapped_in_metadata": true,
+          "own": "mch_c4330591d72f29287457.18f4cdb840b65701",
+          "memory": "virtax-mch_c4330591d72f29287457",
+          "size_bytes": 1073741824,
+          "held_bytes": 7294976,
+          "away_bytes": 571510784,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 578805760,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 578805760,
+          "layer_depth": 1,
+          "layers": [
+            "mch_c4330591d72f29287457.18f4cdb840b65701"
+          ]
+        },
+        {
+          "region": "region-29",
+          "machine_id": "mch_35ff52b3bef5a8842c01",
+          "mapped_in_metadata": true,
+          "own": "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c",
+          "memory": "virtax-mch_35ff52b3bef5a8842c01",
+          "size_bytes": 1073741824,
+          "held_bytes": 16977920,
+          "away_bytes": 561348608,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 578326528,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 578326528,
+          "layer_depth": 1,
+          "layers": [
+            "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c"
+          ]
+        },
+        {
+          "region": "region-33",
+          "machine_id": "mch_76e614b303fb29e2448a",
+          "mapped_in_metadata": true,
+          "own": "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+          "memory": "virtax-mch_76e614b303fb29e2448a",
+          "size_bytes": 1073741824,
+          "held_bytes": 4276224,
+          "away_bytes": 109645824,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 113922048,
+          "shared_cow_bytes": 695902208,
+          "proportional_shared_bytes": 347951104,
+          "total_attributed_bytes": 809824256,
+          "layer_depth": 2,
+          "layers": [
+            "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+            "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7"
+          ]
+        },
+        {
+          "region": "region-31",
+          "machine_id": "mch_a3f89cd6d20a8faca4d0",
+          "mapped_in_metadata": true,
+          "own": "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+          "memory": "virtax-mch_a3f89cd6d20a8faca4d0",
+          "size_bytes": 1073741824,
+          "held_bytes": 1630208,
+          "away_bytes": 42041344,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 43671552,
+          "shared_cow_bytes": 695902208,
+          "proportional_shared_bytes": 347951104,
+          "total_attributed_bytes": 739573760,
+          "layer_depth": 2,
+          "layers": [
+            "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+            "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7"
+          ]
+        }
+      ],
+      "layers": [
+        {
+          "layer": "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7",
+          "total_bytes": 735850496,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2166784
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 421888
+            },
+            {
+              "from": 29040640,
+              "size_bytes": 663552
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 573440
+            },
+            {
+              "from": 30924800,
+              "size_bytes": 5746688
+            },
+            {
+              "from": 36675584,
+              "size_bytes": 286720
+            },
+            {
+              "from": 37044224,
+              "size_bytes": 1269760
+            },
+            {
+              "from": 38326272,
+              "size_bytes": 61440
+            },
+            {
+              "from": 38391808,
+              "size_bytes": 1695744
+            },
+            {
+              "from": 41189376,
+              "size_bytes": 1400832
+            },
+            {
+              "from": 42594304,
+              "size_bytes": 69632
+            },
+            {
+              "from": 44040192,
+              "size_bytes": 317145088
+            },
+            {
+              "from": 364904448,
+              "size_bytes": 96468992
+            },
+            {
+              "from": 473956352,
+              "size_bytes": 1290240
+            },
+            {
+              "from": 478150656,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 658505728,
+              "size_bytes": 50331648
+            },
+            {
+              "from": 780140544,
+              "size_bytes": 92274688
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_91a5e5bc67a8194cc9ae"
+          ],
+          "regions": [
+            "region-32"
+          ]
+        },
+        {
+          "layer": "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7",
+          "total_bytes": 695902208,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2166784
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 581632
+            },
+            {
+              "from": 30932992,
+              "size_bytes": 1900544
+            },
+            {
+              "from": 32915456,
+              "size_bytes": 4030464
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 2297856
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 69632
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1675264
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 281403392
+            },
+            {
+              "from": 327155712,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 465567744,
+              "size_bytes": 1302528
+            },
+            {
+              "from": 469762048,
+              "size_bytes": 104857600
+            },
+            {
+              "from": 708837376,
+              "size_bytes": 75497472
+            },
+            {
+              "from": 893386752,
+              "size_bytes": 54525952
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 2,
+          "is_shared": true,
+          "classification": "shared",
+          "machines": [
+            "mch_76e614b303fb29e2448a",
+            "mch_a3f89cd6d20a8faca4d0"
+          ],
+          "regions": [
+            "region-31",
+            "region-33"
+          ]
+        },
+        {
+          "layer": "mch_c4330591d72f29287457.18f4cdb840b65701",
+          "total_bytes": 578805760,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2170880
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 565248
+            },
+            {
+              "from": 30916608,
+              "size_bytes": 5750784
+            },
+            {
+              "from": 36671488,
+              "size_bytes": 1077248
+            },
+            {
+              "from": 37830656,
+              "size_bytes": 1417216
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 36864
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1929216
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 163577856
+            },
+            {
+              "from": 209715200,
+              "size_bytes": 50331648
+            },
+            {
+              "from": 276824064,
+              "size_bytes": 1691648
+            },
+            {
+              "from": 281018368,
+              "size_bytes": 71417856
+            },
+            {
+              "from": 356515840,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 738197504,
+              "size_bytes": 113246208
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_c4330591d72f29287457"
+          ],
+          "regions": [
+            "region-30"
+          ]
+        },
+        {
+          "layer": "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c",
+          "total_bytes": 578326528,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2170880
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 565248
+            },
+            {
+              "from": 30916608,
+              "size_bytes": 1916928
+            },
+            {
+              "from": 32915456,
+              "size_bytes": 4030464
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 2297856
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 65536
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1826816
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 113360896
+            },
+            {
+              "from": 159383552,
+              "size_bytes": 159383552
+            },
+            {
+              "from": 385875968,
+              "size_bytes": 1286144
+            },
+            {
+              "from": 390070272,
+              "size_bytes": 46137344
+            },
+            {
+              "from": 440401920,
+              "size_bytes": 109051904
+            },
+            {
+              "from": 813694976,
+              "size_bytes": 88080384
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_35ff52b3bef5a8842c01"
+          ],
+          "regions": [
+            "region-29"
+          ]
+        },
+        {
+          "layer": "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+          "total_bytes": 113922048,
+          "run_count": 370,
+          "runs": [
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 16777216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16982016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17002496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17018880,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17035264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17055744,
+              "size_bytes": 12288
+            },
+            {
+              "from": 17080320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17088512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17121280,
+              "size_bytes": 16384
+            },
+            {
+              "from": 17141760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17915904,
+              "size_bytes": 36864
+            },
+            {
+              "from": 17993728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18006016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18022400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18030592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18042880,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18051072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18071552,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18210816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18247680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18300928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18317312,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18350080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18436096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18448384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18456576,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18481152,
+              "size_bytes": 16384
+            },
+            {
+              "from": 18509824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 18526208,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18546688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18563072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18595840,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18726912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18735104,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18808832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18845696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19042304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19058688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19095552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19169280,
+              "size_bytes": 12288
+            },
+            {
+              "from": 19202048,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19218432,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19255296,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19267584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19288064,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19337216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19628032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19644416,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19677184,
+              "size_bytes": 8192
+            },
+            {
+              "from": 20979712,
+              "size_bytes": 4096
+            },
+            {
+              "from": 20992000,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21053440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21139456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21233664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21241856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21282816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21336064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21348352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21364736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21377024,
+              "size_bytes": 12288
+            },
+            {
+              "from": 21393408,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21409792,
+              "size_bytes": 28672
+            },
+            {
+              "from": 21442560,
+              "size_bytes": 24576
+            },
+            {
+              "from": 21508096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21741568,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21790720,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21807104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21815296,
+              "size_bytes": 20480
+            },
+            {
+              "from": 21839872,
+              "size_bytes": 24576
+            },
+            {
+              "from": 22028288,
+              "size_bytes": 24576
+            },
+            {
+              "from": 22073344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22093824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22102016,
+              "size_bytes": 12288
+            },
+            {
+              "from": 22147072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25878528,
+              "size_bytes": 16384
+            },
+            {
+              "from": 25931776,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25939968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25960448,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25989120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26009600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26025984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26046464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26071040,
+              "size_bytes": 12288
+            },
+            {
+              "from": 26095616,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26292224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26300416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26357760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26382336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26411008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26537984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26566656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26603520,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26763264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26779648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26796032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26816512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26894336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26906624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27111424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27160576,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27197440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27222016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27308032,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27664384,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27697152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27910144,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27938816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29106176,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29126656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29163520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29241344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29253632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29286400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29421568,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29454336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29478912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29528064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29536256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29556736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29569024,
+              "size_bytes": 16384
+            },
+            {
+              "from": 29618176,
+              "size_bytes": 20480
+            },
+            {
+              "from": 29724672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29765632,
+              "size_bytes": 16384
+            },
+            {
+              "from": 29851648,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29872128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30187520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30216192,
+              "size_bytes": 20480
+            },
+            {
+              "from": 30248960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30261248,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30269440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30277632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30285824,
+              "size_bytes": 8192
+            },
+            {
+              "from": 30814208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30887936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30896128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30937088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30957568,
+              "size_bytes": 8192
+            },
+            {
+              "from": 30978048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30994432,
+              "size_bytes": 4096
+            },
+            {
+              "from": 31014912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 31035392,
+              "size_bytes": 8192
+            },
+            {
+              "from": 31096832,
+              "size_bytes": 24576
+            },
+            {
+              "from": 31125504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32288768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32358400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 32436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32686080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32698368,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32755712,
+              "size_bytes": 20480
+            },
+            {
+              "from": 32784384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32800768,
+              "size_bytes": 24576
+            },
+            {
+              "from": 33157120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 33558528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36941824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 16384
+            },
+            {
+              "from": 37146624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37208064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37228544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37244928,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37269504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37330944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37351424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37457920,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37511168,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37523456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37543936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37593088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37601280,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38076416,
+              "size_bytes": 24576
+            },
+            {
+              "from": 38117376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38141952,
+              "size_bytes": 12288
+            },
+            {
+              "from": 38195200,
+              "size_bytes": 49152
+            },
+            {
+              "from": 39190528,
+              "size_bytes": 28672
+            },
+            {
+              "from": 39223296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39256064,
+              "size_bytes": 36864
+            },
+            {
+              "from": 39321600,
+              "size_bytes": 16384
+            },
+            {
+              "from": 39342080,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39415808,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39813120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39833600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39849984,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39870464,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39899136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 39919616,
+              "size_bytes": 32768
+            },
+            {
+              "from": 39956480,
+              "size_bytes": 49152
+            },
+            {
+              "from": 40009728,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40034304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40054784,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40075264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40087552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40103936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40112128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40374272,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40390656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40398848,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40443904,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40460288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40579072,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40607744,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40636416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41033728,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41050112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41058304,
+              "size_bytes": 90112
+            },
+            {
+              "from": 41160704,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41168896,
+              "size_bytes": 12288
+            },
+            {
+              "from": 41193472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41201664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41209856,
+              "size_bytes": 53248
+            },
+            {
+              "from": 41271296,
+              "size_bytes": 241664
+            },
+            {
+              "from": 41517056,
+              "size_bytes": 98304
+            },
+            {
+              "from": 236142592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 323334144,
+              "size_bytes": 249856
+            },
+            {
+              "from": 377253888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 444596224,
+              "size_bytes": 20971520
+            },
+            {
+              "from": 466870272,
+              "size_bytes": 2891776
+            },
+            {
+              "from": 479002624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 624951296,
+              "size_bytes": 3911680
+            },
+            {
+              "from": 629145600,
+              "size_bytes": 79691776
+            },
+            {
+              "from": 713584640,
+              "size_bytes": 8192
+            },
+            {
+              "from": 713625600,
+              "size_bytes": 32768
+            },
+            {
+              "from": 713662464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 714178560,
+              "size_bytes": 20480
+            },
+            {
+              "from": 714207232,
+              "size_bytes": 32768
+            },
+            {
+              "from": 714280960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 901013504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 918335488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927842304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 927875072,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928206848,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928260096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928350208,
+              "size_bytes": 36864
+            },
+            {
+              "from": 928395264,
+              "size_bytes": 28672
+            },
+            {
+              "from": 928428032,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928526336,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928555008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928579584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928587776,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928595968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928636928,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928653312,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928817152,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928833536,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928882688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928948224,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928968704,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928985088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929017856,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929050624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929062912,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929083392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929095680,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929234944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929243136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929296384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929378304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 929394688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929415168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929452032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930148352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930336768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930353152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930394112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930402304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 930435072,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930476032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930521088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930566144,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930582528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930590720,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930615296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930639872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931069952,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931143680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931151872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931196928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931209216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931504128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931586048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931610624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931700736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931897344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931909632,
+              "size_bytes": 8192
+            },
+            {
+              "from": 932261888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 940933120,
+              "size_bytes": 217088
+            },
+            {
+              "from": 941158400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 941187072,
+              "size_bytes": 815104
+            },
+            {
+              "from": 942006272,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942018560,
+              "size_bytes": 126976
+            },
+            {
+              "from": 942657536,
+              "size_bytes": 36864
+            },
+            {
+              "from": 942723072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942956544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942964736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943005696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943013888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943038464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943046656,
+              "size_bytes": 16384
+            },
+            {
+              "from": 943161344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943218688,
+              "size_bytes": 12288
+            },
+            {
+              "from": 943235072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943259648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943288320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943296512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943308800,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943337472,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943349760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943718400,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1052786688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052811264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052827648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052848128,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052860416,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1052921856,
+              "size_bytes": 16384
+            },
+            {
+              "from": 1052942336,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052958720,
+              "size_bytes": 24576
+            },
+            {
+              "from": 1052987392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053822976,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053839360,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053945856,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1054015488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054031872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054064640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054089216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054183424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054216192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054318592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054494720,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054552064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054560256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054580736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054621696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054724096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055166464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055199232,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055207424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055444992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055461376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055477760,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055490048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055498240,
+              "size_bytes": 20480
+            },
+            {
+              "from": 1058308096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1058553856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1059917824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1060761600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1061814272,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1062158336,
+              "size_bytes": 49152
+            },
+            {
+              "from": 1062346752,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1064435712,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064501248,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1064517632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064534016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064566784,
+              "size_bytes": 1376256
+            },
+            {
+              "from": 1066016768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1066024960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069211648,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1069338624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069355008,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1069568000,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1072111616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072201728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072340992,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072361472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072373760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072467968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072545792,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072619520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072644096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1072656384,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1073721344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1073737728,
+              "size_bytes": 4096
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_76e614b303fb29e2448a"
+          ],
+          "regions": [
+            "region-33"
+          ]
+        },
+        {
+          "layer": "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+          "total_bytes": 43671552,
+          "run_count": 279,
+          "runs": [
+            {
+              "from": 851968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16777216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16982016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17002496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17035264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17055744,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17080320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17088512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17125376,
+              "size_bytes": 12288
+            },
+            {
+              "from": 17141760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17915904,
+              "size_bytes": 32768
+            },
+            {
+              "from": 17993728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18075648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18210816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18247680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18436096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18448384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18518016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18530304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18546688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18726912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18735104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18808832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19042304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19058688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19169280,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19202048,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19255296,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19292160,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19337216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19628032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19644416,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19677184,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21000192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21139456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21241856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21336064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21348352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21377024,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21409792,
+              "size_bytes": 20480
+            },
+            {
+              "from": 21442560,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21450752,
+              "size_bytes": 16384
+            },
+            {
+              "from": 21508096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21745664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21807104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21843968,
+              "size_bytes": 20480
+            },
+            {
+              "from": 22073344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22093824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22102016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22110208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22147072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25878528,
+              "size_bytes": 12288
+            },
+            {
+              "from": 25939968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25960448,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26009600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26025984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26046464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26300416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26357760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26411008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26566656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26603520,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26779648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26796032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26816512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26894336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26906624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27222016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27308032,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27664384,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27938816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29241344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29253632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29286400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29421568,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29454336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29478912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29528064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29536256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29556736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29569024,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29618176,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29724672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29769728,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29851648,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29872128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30216192,
+              "size_bytes": 12288
+            },
+            {
+              "from": 30261248,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30269440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30277632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30814208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30887936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30896128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32288768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32358400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 32436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32686080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32698368,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32763904,
+              "size_bytes": 12288
+            },
+            {
+              "from": 32784384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32800768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32817152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 33157120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 33558528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36941824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37146624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37208064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37216256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37244928,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37269504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37330944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37351424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37511168,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37523456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37543936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37593088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38076416,
+              "size_bytes": 16384
+            },
+            {
+              "from": 38141952,
+              "size_bytes": 12288
+            },
+            {
+              "from": 38195200,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39190528,
+              "size_bytes": 28672
+            },
+            {
+              "from": 39264256,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39288832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39813120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39833600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39849984,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39899136,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39911424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39919616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39927808,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39944192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39956480,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39972864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39989248,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40009728,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40034304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40058880,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40075264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40087552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40103936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40382464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40443904,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40460288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40587264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40620032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41050112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41058304,
+              "size_bytes": 36864
+            },
+            {
+              "from": 41099264,
+              "size_bytes": 12288
+            },
+            {
+              "from": 41132032,
+              "size_bytes": 28672
+            },
+            {
+              "from": 41172992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41193472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41201664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41209856,
+              "size_bytes": 36864
+            },
+            {
+              "from": 41254912,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41271296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41287680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41328640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41336832,
+              "size_bytes": 16384
+            },
+            {
+              "from": 41435136,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41459712,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41472000,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41504768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 236142592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 323334144,
+              "size_bytes": 102400
+            },
+            {
+              "from": 444596224,
+              "size_bytes": 20971520
+            },
+            {
+              "from": 466870272,
+              "size_bytes": 2891776
+            },
+            {
+              "from": 692060160,
+              "size_bytes": 3399680
+            },
+            {
+              "from": 696254464,
+              "size_bytes": 12582912
+            },
+            {
+              "from": 713584640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 713625600,
+              "size_bytes": 8192
+            },
+            {
+              "from": 713637888,
+              "size_bytes": 36864
+            },
+            {
+              "from": 714178560,
+              "size_bytes": 20480
+            },
+            {
+              "from": 714207232,
+              "size_bytes": 32768
+            },
+            {
+              "from": 714280960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 918335488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927842304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927850496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928358400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928382976,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928391168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928411648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928419840,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928428032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928526336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928817152,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928837632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929050624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929062912,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929083392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929095680,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929234944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929243136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929271808,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929296384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929378304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929394688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929415168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929452032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930148352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930332672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930353152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930394112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930406400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930476032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930521088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930582528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931143680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931196928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931209216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931504128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931586048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931610624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931700736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931909632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 932261888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 940933120,
+              "size_bytes": 217088
+            },
+            {
+              "from": 941158400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 941187072,
+              "size_bytes": 811008
+            },
+            {
+              "from": 942006272,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942022656,
+              "size_bytes": 12288
+            },
+            {
+              "from": 942043136,
+              "size_bytes": 20480
+            },
+            {
+              "from": 942067712,
+              "size_bytes": 16384
+            },
+            {
+              "from": 942088192,
+              "size_bytes": 16384
+            },
+            {
+              "from": 942116864,
+              "size_bytes": 28672
+            },
+            {
+              "from": 942669824,
+              "size_bytes": 24576
+            },
+            {
+              "from": 942723072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942956544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942964736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943005696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943013888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943038464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943050752,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943218688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943259648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943296512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943308800,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943337472,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943349760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943718400,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1052786688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052811264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052827648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052848128,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052860416,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1052921856,
+              "size_bytes": 16384
+            },
+            {
+              "from": 1052942336,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052958720,
+              "size_bytes": 24576
+            },
+            {
+              "from": 1052987392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053839360,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054015488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054183424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054621696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055211520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055444992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055461376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055477760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055485952,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055498240,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055506432,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1058308096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1059917824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1061814272,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1062158336,
+              "size_bytes": 49152
+            },
+            {
+              "from": 1065484288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1065549824,
+              "size_bytes": 36864
+            },
+            {
+              "from": 1065615360,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1069211648,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1069338624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069355008,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1069371392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069379584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069568000,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1072111616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072201728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072644096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1072656384,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1073721344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1073737728,
+              "size_bytes": 4096
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_a3f89cd6d20a8faca4d0"
+          ],
+          "regions": [
+            "region-31"
+          ]
+        }
+      ],
+      "reconciliation": {
+        "kernel_in_memory_bytes": 254509056,
+        "kernel_put_away_bytes": 2491969536,
+        "kernel_total_bytes": 2746478592,
+        "kernel_room_bytes": 1802997760,
+        "kernel_layers": 6,
+        "kernel_regions": 5,
+        "listed_regions": 5,
+        "duplicates_dropped": 0,
+        "region_count_drift": 0,
+        "sum_region_held_bytes": 110231552,
+        "sum_region_away_bytes": 1940344832,
+        "sum_region_resident_bytes": 2050576384,
+        "distinct_layers_queried": 6,
+        "dedup_holds_bytes": 2746478592,
+        "holds_vs_kernel_delta_bytes": 0
+      },
+      "warnings": []
+    },
+    "layers_summary": {
+      "regions": [
+        {
+          "region": "region-29",
+          "machine_id": "mch_35ff52b3bef5a8842c01",
+          "mapped_in_metadata": true,
+          "own": "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c",
+          "memory": "virtax-mch_35ff52b3bef5a8842c01",
+          "size_bytes": 1073741824,
+          "held_bytes": 16977920,
+          "away_bytes": 561348608,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 578326528,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 578326528,
+          "layer_depth": 1,
+          "layers": [
+            "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c"
+          ]
+        },
+        {
+          "region": "region-30",
+          "machine_id": "mch_c4330591d72f29287457",
+          "mapped_in_metadata": true,
+          "own": "mch_c4330591d72f29287457.18f4cdb840b65701",
+          "memory": "virtax-mch_c4330591d72f29287457",
+          "size_bytes": 1073741824,
+          "held_bytes": 7294976,
+          "away_bytes": 571510784,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 578805760,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 578805760,
+          "layer_depth": 1,
+          "layers": [
+            "mch_c4330591d72f29287457.18f4cdb840b65701"
+          ]
+        },
+        {
+          "region": "region-31",
+          "machine_id": "mch_a3f89cd6d20a8faca4d0",
+          "mapped_in_metadata": true,
+          "own": "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+          "memory": "virtax-mch_a3f89cd6d20a8faca4d0",
+          "size_bytes": 1073741824,
+          "held_bytes": 1630208,
+          "away_bytes": 42041344,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 43671552,
+          "shared_cow_bytes": 695902208,
+          "proportional_shared_bytes": 347951104,
+          "total_attributed_bytes": 739573760,
+          "layer_depth": 2,
+          "layers": [
+            "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+            "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7"
+          ]
+        },
+        {
+          "region": "region-32",
+          "machine_id": "mch_91a5e5bc67a8194cc9ae",
+          "mapped_in_metadata": true,
+          "own": "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7",
+          "memory": "virtax-mch_91a5e5bc67a8194cc9ae",
+          "size_bytes": 1073741824,
+          "held_bytes": 80052224,
+          "away_bytes": 655798272,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 735850496,
+          "shared_cow_bytes": 0,
+          "proportional_shared_bytes": 0,
+          "total_attributed_bytes": 735850496,
+          "layer_depth": 1,
+          "layers": [
+            "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7"
+          ]
+        },
+        {
+          "region": "region-33",
+          "machine_id": "mch_76e614b303fb29e2448a",
+          "mapped_in_metadata": true,
+          "own": "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+          "memory": "virtax-mch_76e614b303fb29e2448a",
+          "size_bytes": 1073741824,
+          "held_bytes": 4276224,
+          "away_bytes": 109645824,
+          "taken": true,
+          "mapped": true,
+          "unique_bytes": 113922048,
+          "shared_cow_bytes": 695902208,
+          "proportional_shared_bytes": 347951104,
+          "total_attributed_bytes": 809824256,
+          "layer_depth": 2,
+          "layers": [
+            "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+            "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7"
+          ]
+        }
+      ],
+      "layers": [
+        {
+          "layer": "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7",
+          "total_bytes": 735850496,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2166784
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 421888
+            },
+            {
+              "from": 29040640,
+              "size_bytes": 663552
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 573440
+            },
+            {
+              "from": 30924800,
+              "size_bytes": 5746688
+            },
+            {
+              "from": 36675584,
+              "size_bytes": 286720
+            },
+            {
+              "from": 37044224,
+              "size_bytes": 1269760
+            },
+            {
+              "from": 38326272,
+              "size_bytes": 61440
+            },
+            {
+              "from": 38391808,
+              "size_bytes": 1695744
+            },
+            {
+              "from": 41189376,
+              "size_bytes": 1400832
+            },
+            {
+              "from": 42594304,
+              "size_bytes": 69632
+            },
+            {
+              "from": 44040192,
+              "size_bytes": 317145088
+            },
+            {
+              "from": 364904448,
+              "size_bytes": 96468992
+            },
+            {
+              "from": 473956352,
+              "size_bytes": 1290240
+            },
+            {
+              "from": 478150656,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 658505728,
+              "size_bytes": 50331648
+            },
+            {
+              "from": 780140544,
+              "size_bytes": 92274688
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_91a5e5bc67a8194cc9ae"
+          ],
+          "regions": [
+            "region-32"
+          ]
+        },
+        {
+          "layer": "mch_a3f89cd6d20a8faca4d0.18f4cdb8dd4d0ef7",
+          "total_bytes": 695902208,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2166784
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 581632
+            },
+            {
+              "from": 30932992,
+              "size_bytes": 1900544
+            },
+            {
+              "from": 32915456,
+              "size_bytes": 4030464
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 2297856
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 69632
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1675264
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 281403392
+            },
+            {
+              "from": 327155712,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 465567744,
+              "size_bytes": 1302528
+            },
+            {
+              "from": 469762048,
+              "size_bytes": 104857600
+            },
+            {
+              "from": 708837376,
+              "size_bytes": 75497472
+            },
+            {
+              "from": 893386752,
+              "size_bytes": 54525952
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 2,
+          "is_shared": true,
+          "classification": "shared",
+          "machines": [
+            "mch_76e614b303fb29e2448a",
+            "mch_a3f89cd6d20a8faca4d0"
+          ],
+          "regions": [
+            "region-31",
+            "region-33"
+          ]
+        },
+        {
+          "layer": "mch_c4330591d72f29287457.18f4cdb840b65701",
+          "total_bytes": 578805760,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2170880
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 565248
+            },
+            {
+              "from": 30916608,
+              "size_bytes": 5750784
+            },
+            {
+              "from": 36671488,
+              "size_bytes": 1077248
+            },
+            {
+              "from": 37830656,
+              "size_bytes": 1417216
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 36864
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1929216
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 163577856
+            },
+            {
+              "from": 209715200,
+              "size_bytes": 50331648
+            },
+            {
+              "from": 276824064,
+              "size_bytes": 1691648
+            },
+            {
+              "from": 281018368,
+              "size_bytes": 71417856
+            },
+            {
+              "from": 356515840,
+              "size_bytes": 117440512
+            },
+            {
+              "from": 738197504,
+              "size_bytes": 113246208
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_c4330591d72f29287457"
+          ],
+          "regions": [
+            "region-30"
+          ]
+        },
+        {
+          "layer": "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c",
+          "total_bytes": 578326528,
+          "run_count": 31,
+          "runs": [
+            {
+              "from": 0,
+              "size_bytes": 4096
+            },
+            {
+              "from": 28672,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 131072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 622592,
+              "size_bytes": 28672
+            },
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 917504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1044480,
+              "size_bytes": 17207296
+            },
+            {
+              "from": 18284544,
+              "size_bytes": 1011712
+            },
+            {
+              "from": 19300352,
+              "size_bytes": 2170880
+            },
+            {
+              "from": 21495808,
+              "size_bytes": 376832
+            },
+            {
+              "from": 21987328,
+              "size_bytes": 6324224
+            },
+            {
+              "from": 28573696,
+              "size_bytes": 425984
+            },
+            {
+              "from": 29044736,
+              "size_bytes": 659456
+            },
+            {
+              "from": 29708288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29716480,
+              "size_bytes": 577536
+            },
+            {
+              "from": 30343168,
+              "size_bytes": 565248
+            },
+            {
+              "from": 30916608,
+              "size_bytes": 1916928
+            },
+            {
+              "from": 32915456,
+              "size_bytes": 4030464
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 2297856
+            },
+            {
+              "from": 39251968,
+              "size_bytes": 65536
+            },
+            {
+              "from": 39354368,
+              "size_bytes": 462848
+            },
+            {
+              "from": 39829504,
+              "size_bytes": 61440
+            },
+            {
+              "from": 39895040,
+              "size_bytes": 1826816
+            },
+            {
+              "from": 41943040,
+              "size_bytes": 113360896
+            },
+            {
+              "from": 159383552,
+              "size_bytes": 159383552
+            },
+            {
+              "from": 385875968,
+              "size_bytes": 1286144
+            },
+            {
+              "from": 390070272,
+              "size_bytes": 46137344
+            },
+            {
+              "from": 440401920,
+              "size_bytes": 109051904
+            },
+            {
+              "from": 813694976,
+              "size_bytes": 88080384
+            },
+            {
+              "from": 1052770304,
+              "size_bytes": 20971520
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_35ff52b3bef5a8842c01"
+          ],
+          "regions": [
+            "region-29"
+          ]
+        },
+        {
+          "layer": "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+          "total_bytes": 113922048,
+          "run_count": 370,
+          "runs": [
+            {
+              "from": 851968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 16777216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16982016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17002496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17018880,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17035264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17055744,
+              "size_bytes": 12288
+            },
+            {
+              "from": 17080320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17088512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17121280,
+              "size_bytes": 16384
+            },
+            {
+              "from": 17141760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17915904,
+              "size_bytes": 36864
+            },
+            {
+              "from": 17993728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18006016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18022400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18030592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18042880,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18051072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18071552,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18210816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18247680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18300928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18317312,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18350080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18436096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18448384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18456576,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18481152,
+              "size_bytes": 16384
+            },
+            {
+              "from": 18509824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 18526208,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18546688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18563072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18595840,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18726912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18735104,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18808832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18845696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19042304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19058688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19095552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19169280,
+              "size_bytes": 12288
+            },
+            {
+              "from": 19202048,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19218432,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19255296,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19267584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19288064,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19337216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19628032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19644416,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19677184,
+              "size_bytes": 8192
+            },
+            {
+              "from": 20979712,
+              "size_bytes": 4096
+            },
+            {
+              "from": 20992000,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21053440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21139456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21233664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21241856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21282816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21336064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21348352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21364736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21377024,
+              "size_bytes": 12288
+            },
+            {
+              "from": 21393408,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21409792,
+              "size_bytes": 28672
+            },
+            {
+              "from": 21442560,
+              "size_bytes": 24576
+            },
+            {
+              "from": 21508096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21741568,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21790720,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21807104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21815296,
+              "size_bytes": 20480
+            },
+            {
+              "from": 21839872,
+              "size_bytes": 24576
+            },
+            {
+              "from": 22028288,
+              "size_bytes": 24576
+            },
+            {
+              "from": 22073344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22093824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22102016,
+              "size_bytes": 12288
+            },
+            {
+              "from": 22147072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25878528,
+              "size_bytes": 16384
+            },
+            {
+              "from": 25931776,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25939968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25960448,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25989120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26009600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26025984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26046464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26071040,
+              "size_bytes": 12288
+            },
+            {
+              "from": 26095616,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26292224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26300416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26357760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26382336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26411008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26537984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26566656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26603520,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26763264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26779648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26796032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26816512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26894336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26906624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27111424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27160576,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27197440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27222016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27308032,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27664384,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27697152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27910144,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27938816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29106176,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29126656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29163520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29241344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29253632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29286400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29421568,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29454336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29478912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29528064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29536256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29556736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29569024,
+              "size_bytes": 16384
+            },
+            {
+              "from": 29618176,
+              "size_bytes": 20480
+            },
+            {
+              "from": 29724672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29765632,
+              "size_bytes": 16384
+            },
+            {
+              "from": 29851648,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29872128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30187520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30216192,
+              "size_bytes": 20480
+            },
+            {
+              "from": 30248960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30261248,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30269440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30277632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30285824,
+              "size_bytes": 8192
+            },
+            {
+              "from": 30814208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30887936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30896128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30937088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30957568,
+              "size_bytes": 8192
+            },
+            {
+              "from": 30978048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30994432,
+              "size_bytes": 4096
+            },
+            {
+              "from": 31014912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 31035392,
+              "size_bytes": 8192
+            },
+            {
+              "from": 31096832,
+              "size_bytes": 24576
+            },
+            {
+              "from": 31125504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32288768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32358400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 32436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32686080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32698368,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32755712,
+              "size_bytes": 20480
+            },
+            {
+              "from": 32784384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32800768,
+              "size_bytes": 24576
+            },
+            {
+              "from": 33157120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 33558528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36941824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 16384
+            },
+            {
+              "from": 37146624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37208064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37228544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37244928,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37269504,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37330944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37351424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37457920,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37511168,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37523456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37543936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37593088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37601280,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38076416,
+              "size_bytes": 24576
+            },
+            {
+              "from": 38117376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38141952,
+              "size_bytes": 12288
+            },
+            {
+              "from": 38195200,
+              "size_bytes": 49152
+            },
+            {
+              "from": 39190528,
+              "size_bytes": 28672
+            },
+            {
+              "from": 39223296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39256064,
+              "size_bytes": 36864
+            },
+            {
+              "from": 39321600,
+              "size_bytes": 16384
+            },
+            {
+              "from": 39342080,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39415808,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39813120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39833600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39849984,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39870464,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39899136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 39919616,
+              "size_bytes": 32768
+            },
+            {
+              "from": 39956480,
+              "size_bytes": 49152
+            },
+            {
+              "from": 40009728,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40034304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40054784,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40075264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40087552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40103936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40112128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40374272,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40390656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40398848,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40443904,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40460288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40579072,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40607744,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40636416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41033728,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41050112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41058304,
+              "size_bytes": 90112
+            },
+            {
+              "from": 41160704,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41168896,
+              "size_bytes": 12288
+            },
+            {
+              "from": 41193472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41201664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41209856,
+              "size_bytes": 53248
+            },
+            {
+              "from": 41271296,
+              "size_bytes": 241664
+            },
+            {
+              "from": 41517056,
+              "size_bytes": 98304
+            },
+            {
+              "from": 236142592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 323334144,
+              "size_bytes": 249856
+            },
+            {
+              "from": 377253888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 444596224,
+              "size_bytes": 20971520
+            },
+            {
+              "from": 466870272,
+              "size_bytes": 2891776
+            },
+            {
+              "from": 479002624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 624951296,
+              "size_bytes": 3911680
+            },
+            {
+              "from": 629145600,
+              "size_bytes": 79691776
+            },
+            {
+              "from": 713584640,
+              "size_bytes": 8192
+            },
+            {
+              "from": 713625600,
+              "size_bytes": 32768
+            },
+            {
+              "from": 713662464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 714178560,
+              "size_bytes": 20480
+            },
+            {
+              "from": 714207232,
+              "size_bytes": 32768
+            },
+            {
+              "from": 714280960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 901013504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 918335488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927842304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 927875072,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928206848,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928260096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928350208,
+              "size_bytes": 36864
+            },
+            {
+              "from": 928395264,
+              "size_bytes": 28672
+            },
+            {
+              "from": 928428032,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928526336,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928555008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928579584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928587776,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928595968,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928636928,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928653312,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928817152,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928833536,
+              "size_bytes": 12288
+            },
+            {
+              "from": 928882688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928948224,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928968704,
+              "size_bytes": 8192
+            },
+            {
+              "from": 928985088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929017856,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929050624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929062912,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929083392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929095680,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929234944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929243136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929296384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929378304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 929394688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929415168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929452032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930148352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930336768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930353152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930394112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930402304,
+              "size_bytes": 12288
+            },
+            {
+              "from": 930435072,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930476032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930521088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930566144,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930582528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930590720,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930615296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930639872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931069952,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931143680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931151872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931196928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931209216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931504128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931586048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931610624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931700736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931897344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931909632,
+              "size_bytes": 8192
+            },
+            {
+              "from": 932261888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 940933120,
+              "size_bytes": 217088
+            },
+            {
+              "from": 941158400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 941187072,
+              "size_bytes": 815104
+            },
+            {
+              "from": 942006272,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942018560,
+              "size_bytes": 126976
+            },
+            {
+              "from": 942657536,
+              "size_bytes": 36864
+            },
+            {
+              "from": 942723072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942956544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942964736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943005696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943013888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943038464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943046656,
+              "size_bytes": 16384
+            },
+            {
+              "from": 943161344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943218688,
+              "size_bytes": 12288
+            },
+            {
+              "from": 943235072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943259648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943288320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943296512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943308800,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943337472,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943349760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943718400,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1052786688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052811264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052827648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052848128,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052860416,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1052921856,
+              "size_bytes": 16384
+            },
+            {
+              "from": 1052942336,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052958720,
+              "size_bytes": 24576
+            },
+            {
+              "from": 1052987392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053822976,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053839360,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053945856,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1054015488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054031872,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054064640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054089216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054183424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054216192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054318592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054494720,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054552064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054560256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054580736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054621696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054724096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055166464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055199232,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055207424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055444992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055461376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055477760,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055490048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055498240,
+              "size_bytes": 20480
+            },
+            {
+              "from": 1058308096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1058553856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1059917824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1060761600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1061814272,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1062158336,
+              "size_bytes": 49152
+            },
+            {
+              "from": 1062346752,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1064435712,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064501248,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1064517632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064534016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1064566784,
+              "size_bytes": 1376256
+            },
+            {
+              "from": 1066016768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1066024960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069211648,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1069338624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069355008,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1069568000,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1072111616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072201728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072340992,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072361472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072373760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072467968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072545792,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072619520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072644096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1072656384,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1073721344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1073737728,
+              "size_bytes": 4096
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_76e614b303fb29e2448a"
+          ],
+          "regions": [
+            "region-33"
+          ]
+        },
+        {
+          "layer": "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+          "total_bytes": 43671552,
+          "run_count": 279,
+          "runs": [
+            {
+              "from": 851968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16777216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 16982016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17002496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17035264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17055744,
+              "size_bytes": 8192
+            },
+            {
+              "from": 17080320,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17088512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17125376,
+              "size_bytes": 12288
+            },
+            {
+              "from": 17141760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 17915904,
+              "size_bytes": 32768
+            },
+            {
+              "from": 17993728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18075648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18210816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18247680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18436096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 18448384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18518016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18530304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18546688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18726912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18735104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 18808832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19042304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19058688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19169280,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19202048,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19255296,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19292160,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19337216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19628032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 19644416,
+              "size_bytes": 8192
+            },
+            {
+              "from": 19677184,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21000192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21139456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21241856,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21336064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21348352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21377024,
+              "size_bytes": 8192
+            },
+            {
+              "from": 21409792,
+              "size_bytes": 20480
+            },
+            {
+              "from": 21442560,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21450752,
+              "size_bytes": 16384
+            },
+            {
+              "from": 21508096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21745664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21807104,
+              "size_bytes": 4096
+            },
+            {
+              "from": 21843968,
+              "size_bytes": 20480
+            },
+            {
+              "from": 22073344,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22093824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22102016,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22110208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 22147072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25878528,
+              "size_bytes": 12288
+            },
+            {
+              "from": 25939968,
+              "size_bytes": 4096
+            },
+            {
+              "from": 25960448,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26009600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26025984,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26046464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26300416,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26357760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26411008,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26566656,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26603520,
+              "size_bytes": 8192
+            },
+            {
+              "from": 26779648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26796032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26816512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26894336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 26906624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 27222016,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27308032,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27664384,
+              "size_bytes": 8192
+            },
+            {
+              "from": 27938816,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29241344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29253632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29286400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29421568,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29454336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29478912,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29528064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29536256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29556736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 29569024,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29618176,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29724672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29769728,
+              "size_bytes": 8192
+            },
+            {
+              "from": 29851648,
+              "size_bytes": 12288
+            },
+            {
+              "from": 29872128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30216192,
+              "size_bytes": 12288
+            },
+            {
+              "from": 30261248,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30269440,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30277632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30814208,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30887936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 30896128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32288768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32358400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 32436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32686080,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32698368,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32763904,
+              "size_bytes": 12288
+            },
+            {
+              "from": 32784384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32800768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 32817152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 33157120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 33558528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36941824,
+              "size_bytes": 4096
+            },
+            {
+              "from": 36950016,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37146624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37208064,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37216256,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37244928,
+              "size_bytes": 12288
+            },
+            {
+              "from": 37269504,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37330944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37351424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37511168,
+              "size_bytes": 8192
+            },
+            {
+              "from": 37523456,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37543936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 37593088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 38076416,
+              "size_bytes": 16384
+            },
+            {
+              "from": 38141952,
+              "size_bytes": 12288
+            },
+            {
+              "from": 38195200,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39190528,
+              "size_bytes": 28672
+            },
+            {
+              "from": 39264256,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39288832,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39813120,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39833600,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39849984,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39899136,
+              "size_bytes": 8192
+            },
+            {
+              "from": 39911424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39919616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39927808,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39944192,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39956480,
+              "size_bytes": 4096
+            },
+            {
+              "from": 39972864,
+              "size_bytes": 12288
+            },
+            {
+              "from": 39989248,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40009728,
+              "size_bytes": 16384
+            },
+            {
+              "from": 40034304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40058880,
+              "size_bytes": 12288
+            },
+            {
+              "from": 40075264,
+              "size_bytes": 8192
+            },
+            {
+              "from": 40087552,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40103936,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40382464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40443904,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40460288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40587264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 40620032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41050112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41058304,
+              "size_bytes": 36864
+            },
+            {
+              "from": 41099264,
+              "size_bytes": 12288
+            },
+            {
+              "from": 41132032,
+              "size_bytes": 28672
+            },
+            {
+              "from": 41172992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41193472,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41201664,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41209856,
+              "size_bytes": 36864
+            },
+            {
+              "from": 41254912,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41271296,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41287680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41328640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41336832,
+              "size_bytes": 16384
+            },
+            {
+              "from": 41435136,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41459712,
+              "size_bytes": 8192
+            },
+            {
+              "from": 41472000,
+              "size_bytes": 4096
+            },
+            {
+              "from": 41504768,
+              "size_bytes": 4096
+            },
+            {
+              "from": 236142592,
+              "size_bytes": 4096
+            },
+            {
+              "from": 323334144,
+              "size_bytes": 102400
+            },
+            {
+              "from": 444596224,
+              "size_bytes": 20971520
+            },
+            {
+              "from": 466870272,
+              "size_bytes": 2891776
+            },
+            {
+              "from": 692060160,
+              "size_bytes": 3399680
+            },
+            {
+              "from": 696254464,
+              "size_bytes": 12582912
+            },
+            {
+              "from": 713584640,
+              "size_bytes": 4096
+            },
+            {
+              "from": 713625600,
+              "size_bytes": 8192
+            },
+            {
+              "from": 713637888,
+              "size_bytes": 36864
+            },
+            {
+              "from": 714178560,
+              "size_bytes": 20480
+            },
+            {
+              "from": 714207232,
+              "size_bytes": 32768
+            },
+            {
+              "from": 714280960,
+              "size_bytes": 4096
+            },
+            {
+              "from": 918335488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927842304,
+              "size_bytes": 4096
+            },
+            {
+              "from": 927850496,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928358400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928382976,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928391168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928411648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928419840,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928428032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928436224,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928526336,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928817152,
+              "size_bytes": 4096
+            },
+            {
+              "from": 928837632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929050624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929062912,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929083392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929095680,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929234944,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929243136,
+              "size_bytes": 16384
+            },
+            {
+              "from": 929271808,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929296384,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929378304,
+              "size_bytes": 8192
+            },
+            {
+              "from": 929394688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929415168,
+              "size_bytes": 4096
+            },
+            {
+              "from": 929452032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930148352,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930332672,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930353152,
+              "size_bytes": 8192
+            },
+            {
+              "from": 930394112,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930406400,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930476032,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930521088,
+              "size_bytes": 4096
+            },
+            {
+              "from": 930582528,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931143680,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931196928,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931209216,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931504128,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931586048,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931610624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931700736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 931909632,
+              "size_bytes": 4096
+            },
+            {
+              "from": 932261888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 940933120,
+              "size_bytes": 217088
+            },
+            {
+              "from": 941158400,
+              "size_bytes": 8192
+            },
+            {
+              "from": 941187072,
+              "size_bytes": 811008
+            },
+            {
+              "from": 942006272,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942022656,
+              "size_bytes": 12288
+            },
+            {
+              "from": 942043136,
+              "size_bytes": 20480
+            },
+            {
+              "from": 942067712,
+              "size_bytes": 16384
+            },
+            {
+              "from": 942088192,
+              "size_bytes": 16384
+            },
+            {
+              "from": 942116864,
+              "size_bytes": 28672
+            },
+            {
+              "from": 942669824,
+              "size_bytes": 24576
+            },
+            {
+              "from": 942723072,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942956544,
+              "size_bytes": 4096
+            },
+            {
+              "from": 942964736,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943005696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943013888,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943038464,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943050752,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943218688,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943259648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943296512,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943308800,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943337472,
+              "size_bytes": 8192
+            },
+            {
+              "from": 943349760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 943718400,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1052786688,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052811264,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052827648,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1052848128,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052860416,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1052921856,
+              "size_bytes": 16384
+            },
+            {
+              "from": 1052942336,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1052958720,
+              "size_bytes": 24576
+            },
+            {
+              "from": 1052987392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1053839360,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054015488,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054183424,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1054621696,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055211520,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055444992,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055461376,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055477760,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055485952,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1055498240,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1055506432,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1058308096,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1059917824,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1061814272,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1062158336,
+              "size_bytes": 49152
+            },
+            {
+              "from": 1065484288,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1065549824,
+              "size_bytes": 36864
+            },
+            {
+              "from": 1065615360,
+              "size_bytes": 327680
+            },
+            {
+              "from": 1069211648,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1069338624,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069355008,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1069371392,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069379584,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1069568000,
+              "size_bytes": 28672
+            },
+            {
+              "from": 1072111616,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072201728,
+              "size_bytes": 4096
+            },
+            {
+              "from": 1072644096,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1072656384,
+              "size_bytes": 12288
+            },
+            {
+              "from": 1073721344,
+              "size_bytes": 8192
+            },
+            {
+              "from": 1073737728,
+              "size_bytes": 4096
+            }
+          ],
+          "refcount": 1,
+          "is_shared": false,
+          "classification": "unique",
+          "machines": [
+            "mch_a3f89cd6d20a8faca4d0"
+          ],
+          "regions": [
+            "region-31"
+          ]
+        }
+      ],
+      "reconciliation": {
+        "kernel_in_memory_bytes": 254509056,
+        "kernel_put_away_bytes": 2491969536,
+        "kernel_total_bytes": 2746478592,
+        "kernel_room_bytes": 1802997760,
+        "kernel_layers": 6,
+        "kernel_regions": 5,
+        "listed_regions": 5,
+        "duplicates_dropped": 0,
+        "region_count_drift": 0,
+        "sum_region_held_bytes": 110231552,
+        "sum_region_away_bytes": 1940344832,
+        "sum_region_resident_bytes": 2050576384,
+        "distinct_layers_queried": 6,
+        "dedup_holds_bytes": 2746478592,
+        "holds_vs_kernel_delta_bytes": 0
+      },
+      "warnings": []
+    },
+    "audit_drain_check": {
+      "exit_code": 2,
+      "drain_ready": false,
+      "blocker_count": 6,
+      "critical_count": 0,
+      "warning_count": 0,
+      "findings": [
+        {
+          "kind": "global_put_away",
+          "severity": "blocker",
+          "region": null,
+          "machine_id": null,
+          "own_layer": null,
+          "held_bytes": 254509056,
+          "away_bytes": 2491969536,
+          "layer_depth": null,
+          "in_held_json": null,
+          "message": "kernel reports 2491969536 bytes currently put away; module swap drain will block until paged back in"
+        },
+        {
+          "kind": "active_swap_holder",
+          "severity": "blocker",
+          "region": "region-29",
+          "machine_id": "mch_35ff52b3bef5a8842c01",
+          "own_layer": "mch_35ff52b3bef5a8842c01.18f4cdb7be833d7c",
+          "held_bytes": 16977920,
+          "away_bytes": 561348608,
+          "layer_depth": 1,
+          "in_held_json": true,
+          "message": "region 'region-29' holds 561348608 bytes in put_away backing file"
+        },
+        {
+          "kind": "active_swap_holder",
+          "severity": "blocker",
+          "region": "region-30",
+          "machine_id": "mch_c4330591d72f29287457",
+          "own_layer": "mch_c4330591d72f29287457.18f4cdb840b65701",
+          "held_bytes": 7294976,
+          "away_bytes": 571510784,
+          "layer_depth": 1,
+          "in_held_json": true,
+          "message": "region 'region-30' holds 571510784 bytes in put_away backing file"
+        },
+        {
+          "kind": "active_swap_holder",
+          "severity": "blocker",
+          "region": "region-31",
+          "machine_id": "mch_a3f89cd6d20a8faca4d0",
+          "own_layer": "mch_a3f89cd6d20a8faca4d0.18f4cdbdf33d2d62",
+          "held_bytes": 1630208,
+          "away_bytes": 42041344,
+          "layer_depth": 2,
+          "in_held_json": true,
+          "message": "region 'region-31' holds 42041344 bytes in put_away backing file"
+        },
+        {
+          "kind": "active_swap_holder",
+          "severity": "blocker",
+          "region": "region-32",
+          "machine_id": "mch_91a5e5bc67a8194cc9ae",
+          "own_layer": "mch_91a5e5bc67a8194cc9ae.18f4cdb9991c3dd7",
+          "held_bytes": 80052224,
+          "away_bytes": 655798272,
+          "layer_depth": 1,
+          "in_held_json": true,
+          "message": "region 'region-32' holds 655798272 bytes in put_away backing file"
+        },
+        {
+          "kind": "active_swap_holder",
+          "severity": "blocker",
+          "region": "region-33",
+          "machine_id": "mch_76e614b303fb29e2448a",
+          "own_layer": "mch_76e614b303fb29e2448a.18f4cdbe78bd1f44",
+          "held_bytes": 4276224,
+          "away_bytes": 109645824,
+          "layer_depth": 2,
+          "in_held_json": true,
+          "message": "region 'region-33' holds 109645824 bytes in put_away backing file"
+        }
+      ]
+    }
+  },
+  "proof_3_watch_hysteresis": {
+    "pass": true,
+    "exit_code": 124,
+    "initial_keep_bytes": 805306368,
+    "psi_metric": "some",
+    "event_count": 20,
+    "tighten_count": 6,
+    "relax_count": 2,
+    "transition_count": 8,
+    "cooldown_count": 8,
+    "action_counts": {
+      "relax": 2,
+      "cooldown": 8,
+      "tighten": 6,
+      "hold": 4
+    },
+    "events": [
+      {
+        "timestamp_ms": 1798288378188,
+        "psi_metric": "some",
+        "psi_value": 0.0,
+        "psi_full_avg10": 0.0,
+        "psi_full_total_us": 643079,
+        "psi_some_avg10": 0.0,
+        "in_memory_bytes": 257634304,
+        "put_away_bytes": 2488844288,
+        "room_bytes": 1806123008,
+        "old_keep_bytes": 805306368,
+        "new_keep_bytes": 939524096,
+        "action": "relax",
+        "reason": "psi_some_avg10=0.00 <= psi_low=0.20",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 6
+      },
+      {
+        "timestamp_ms": 1798288379188,
+        "psi_metric": "some",
+        "psi_value": 0.0,
+        "psi_full_avg10": 0.0,
+        "psi_full_total_us": 643079,
+        "psi_some_avg10": 0.0,
+        "in_memory_bytes": 258310144,
+        "put_away_bytes": 2488225792,
+        "room_bytes": 1806741504,
+        "old_keep_bytes": 939524096,
+        "new_keep_bytes": 939524096,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288380189,
+        "psi_metric": "some",
+        "psi_value": 0.0,
+        "psi_full_avg10": 0.0,
+        "psi_full_total_us": 643079,
+        "psi_some_avg10": 0.0,
+        "in_memory_bytes": 258392064,
+        "put_away_bytes": 2488143872,
+        "room_bytes": 1806823424,
+        "old_keep_bytes": 939524096,
+        "new_keep_bytes": 1073741824,
+        "action": "relax",
+        "reason": "psi_some_avg10=0.00 <= psi_low=0.20",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 16
+      },
+      {
+        "timestamp_ms": 1798288381189,
+        "psi_metric": "some",
+        "psi_value": 0.0,
+        "psi_full_avg10": 0.0,
+        "psi_full_total_us": 643079,
+        "psi_some_avg10": 0.0,
+        "in_memory_bytes": 259026944,
+        "put_away_bytes": 2487554048,
+        "room_bytes": 1807413248,
+        "old_keep_bytes": 1073741824,
+        "new_keep_bytes": 1073741824,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288382189,
+        "psi_metric": "some",
+        "psi_value": 1.45,
+        "psi_full_avg10": 1.45,
+        "psi_full_total_us": 1483682,
+        "psi_some_avg10": 1.45,
+        "in_memory_bytes": 259702784,
+        "put_away_bytes": 2486878208,
+        "room_bytes": 1808089088,
+        "old_keep_bytes": 1073741824,
+        "new_keep_bytes": 939524096,
+        "action": "tighten",
+        "reason": "psi_some_avg10=1.45 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 9
+      },
+      {
+        "timestamp_ms": 1798288383189,
+        "psi_metric": "some",
+        "psi_value": 1.45,
+        "psi_full_avg10": 1.45,
+        "psi_full_total_us": 2002330,
+        "psi_some_avg10": 1.45,
+        "in_memory_bytes": 259907584,
+        "put_away_bytes": 2486673408,
+        "room_bytes": 1808293888,
+        "old_keep_bytes": 939524096,
+        "new_keep_bytes": 939524096,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288384189,
+        "psi_metric": "some",
+        "psi_value": 12.6,
+        "psi_full_avg10": 12.42,
+        "psi_full_total_us": 2133941,
+        "psi_some_avg10": 12.6,
+        "in_memory_bytes": 261210112,
+        "put_away_bytes": 2485432320,
+        "room_bytes": 1809534976,
+        "old_keep_bytes": 939524096,
+        "new_keep_bytes": 805306368,
+        "action": "tighten",
+        "reason": "psi_some_avg10=12.60 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 9
+      },
+      {
+        "timestamp_ms": 1798288385189,
+        "psi_metric": "some",
+        "psi_value": 12.6,
+        "psi_full_avg10": 12.42,
+        "psi_full_total_us": 2201041,
+        "psi_some_avg10": 12.6,
+        "in_memory_bytes": 261230592,
+        "put_away_bytes": 2485411840,
+        "room_bytes": 1809555456,
+        "old_keep_bytes": 805306368,
+        "new_keep_bytes": 805306368,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288386190,
+        "psi_metric": "some",
+        "psi_value": 12.13,
+        "psi_full_avg10": 11.8,
+        "psi_full_total_us": 2380191,
+        "psi_some_avg10": 12.13,
+        "in_memory_bytes": 261484544,
+        "put_away_bytes": 2485202944,
+        "room_bytes": 1809764352,
+        "old_keep_bytes": 805306368,
+        "new_keep_bytes": 671088640,
+        "action": "tighten",
+        "reason": "psi_some_avg10=12.13 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 9
+      },
+      {
+        "timestamp_ms": 1798288387190,
+        "psi_metric": "some",
+        "psi_value": 12.13,
+        "psi_full_avg10": 11.8,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 12.13,
+        "in_memory_bytes": 261492736,
+        "put_away_bytes": 2485194752,
+        "room_bytes": 1809772544,
+        "old_keep_bytes": 671088640,
+        "new_keep_bytes": 671088640,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288388190,
+        "psi_metric": "some",
+        "psi_value": 11.38,
+        "psi_full_avg10": 10.93,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 11.38,
+        "in_memory_bytes": 261492736,
+        "put_away_bytes": 2485194752,
+        "room_bytes": 1809772544,
+        "old_keep_bytes": 671088640,
+        "new_keep_bytes": 536870912,
+        "action": "tighten",
+        "reason": "psi_some_avg10=11.38 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 9
+      },
+      {
+        "timestamp_ms": 1798288389190,
+        "psi_metric": "some",
+        "psi_value": 11.38,
+        "psi_full_avg10": 10.93,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 11.38,
+        "in_memory_bytes": 261496832,
+        "put_away_bytes": 2485194752,
+        "room_bytes": 1809772544,
+        "old_keep_bytes": 536870912,
+        "new_keep_bytes": 536870912,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288390190,
+        "psi_metric": "some",
+        "psi_value": 9.32,
+        "psi_full_avg10": 8.95,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 9.32,
+        "in_memory_bytes": 261738496,
+        "put_away_bytes": 2484953088,
+        "room_bytes": 1810014208,
+        "old_keep_bytes": 536870912,
+        "new_keep_bytes": 402653184,
+        "action": "tighten",
+        "reason": "psi_some_avg10=9.32 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 8
+      },
+      {
+        "timestamp_ms": 1798288391191,
+        "psi_metric": "some",
+        "psi_value": 9.32,
+        "psi_full_avg10": 8.95,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 9.32,
+        "in_memory_bytes": 261947392,
+        "put_away_bytes": 2484748288,
+        "room_bytes": 1810219008,
+        "old_keep_bytes": 402653184,
+        "new_keep_bytes": 402653184,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288392191,
+        "psi_metric": "some",
+        "psi_value": 7.63,
+        "psi_full_avg10": 7.33,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 7.63,
+        "in_memory_bytes": 262217728,
+        "put_away_bytes": 2484477952,
+        "room_bytes": 1810489344,
+        "old_keep_bytes": 402653184,
+        "new_keep_bytes": 268435456,
+        "action": "tighten",
+        "reason": "psi_some_avg10=7.63 >= psi_high=1.00",
+        "applied": true,
+        "dry_run": false,
+        "ioctl_us": 14
+      },
+      {
+        "timestamp_ms": 1798288393191,
+        "psi_metric": "some",
+        "psi_value": 7.63,
+        "psi_full_avg10": 7.33,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 7.63,
+        "in_memory_bytes": 262262784,
+        "put_away_bytes": 2484432896,
+        "room_bytes": 1810534400,
+        "old_keep_bytes": 268435456,
+        "new_keep_bytes": 268435456,
+        "action": "cooldown",
+        "reason": "cooldown active (2s)",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288394191,
+        "psi_metric": "some",
+        "psi_value": 6.24,
+        "psi_full_avg10": 6.0,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 6.24,
+        "in_memory_bytes": 262275072,
+        "put_away_bytes": 2484424704,
+        "room_bytes": 1810542592,
+        "old_keep_bytes": 268435456,
+        "new_keep_bytes": 268435456,
+        "action": "hold",
+        "reason": "psi_some_avg10=6.24 within deadband or keep at bound",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288395191,
+        "psi_metric": "some",
+        "psi_value": 6.24,
+        "psi_full_avg10": 6.0,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 6.24,
+        "in_memory_bytes": 262459392,
+        "put_away_bytes": 2484244480,
+        "room_bytes": 1810722816,
+        "old_keep_bytes": 268435456,
+        "new_keep_bytes": 268435456,
+        "action": "hold",
+        "reason": "psi_some_avg10=6.24 within deadband or keep at bound",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288396192,
+        "psi_metric": "some",
+        "psi_value": 5.11,
+        "psi_full_avg10": 4.91,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 5.11,
+        "in_memory_bytes": 262815744,
+        "put_away_bytes": 2483896320,
+        "room_bytes": 1811070976,
+        "old_keep_bytes": 268435456,
+        "new_keep_bytes": 268435456,
+        "action": "hold",
+        "reason": "psi_some_avg10=5.11 within deadband or keep at bound",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      },
+      {
+        "timestamp_ms": 1798288397192,
+        "psi_metric": "some",
+        "psi_value": 5.11,
+        "psi_full_avg10": 4.91,
+        "psi_full_total_us": 2414947,
+        "psi_some_avg10": 5.11,
+        "in_memory_bytes": 262815744,
+        "put_away_bytes": 2483896320,
+        "room_bytes": 1811070976,
+        "old_keep_bytes": 268435456,
+        "new_keep_bytes": 268435456,
+        "action": "hold",
+        "reason": "psi_some_avg10=5.11 within deadband or keep at bound",
+        "applied": false,
+        "dry_run": false,
+        "ioctl_us": null
+      }
+    ]
+  },
+  "cleanup": {
+    "restored_keep_bytes": 4294967296,
+    "audit_exit_code": 0,
+    "drain_ready": true,
+    "blocker_count": 0,
+    "remaining_regions": 0,
+    "remaining_put_away_bytes": 0
+  }
+}

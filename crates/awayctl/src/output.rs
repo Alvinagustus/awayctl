@@ -22,8 +22,8 @@ pub struct KeepOutput {
     pub file: String,
     pub disabled: bool,
     pub previous_keep_bytes: Option<u64>,
-    pub requested_keep_bytes: u64,
-    pub keeping_bytes: u64,
+    pub requested_keep_bytes: Option<u64>,
+    pub keeping_bytes: Option<u64>,
     pub room_bytes: u64,
     pub latency_us: u64,
     pub ephemeral: bool,
@@ -218,9 +218,16 @@ pub fn print_audit_human(report: &AuditReport) {
     }
 }
 
+fn format_optional_keep(val: Option<u64>) -> String {
+    match val {
+        Some(v) => format!("{} ({v} B)", format_bytes(v)),
+        None => "unlimited".to_string(),
+    }
+}
+
 pub fn print_keep_human(res: &KeepOutput) {
     if res.disabled {
-        println!("Updated put_away: DISABLED (empty backing file)");
+        println!("Updated put_away: DISABLED (empty backing file, unlimited keep)");
     } else {
         println!("Updated put_away atomically (zero drain):");
         println!("  file      : {}", res.file);
@@ -229,15 +236,10 @@ pub fn print_keep_human(res: &KeepOutput) {
         println!("  prev keep : {} ({prev} B)", format_bytes(prev));
     }
     println!(
-        "  requested : {} ({} B)",
-        format_bytes(res.requested_keep_bytes),
-        res.requested_keep_bytes
+        "  requested : {}",
+        format_optional_keep(res.requested_keep_bytes)
     );
-    println!(
-        "  keeping   : {} ({} B)",
-        format_bytes(res.keeping_bytes),
-        res.keeping_bytes
-    );
+    println!("  keeping   : {}", format_optional_keep(res.keeping_bytes));
     println!(
         "  room      : {} ({} B)",
         format_bytes(res.room_bytes),
@@ -246,15 +248,12 @@ pub fn print_keep_human(res: &KeepOutput) {
     println!("  latency   : {} us", res.latency_us);
     println!("  ephemeral : true (lives in virtax_host.ko RAM until virtax-worker restarts)");
 
-    if !res.disabled {
+    if let (false, Some(req_bytes)) = (res.disabled, res.requested_keep_bytes) {
         println!();
         println!("To persist across virtax-worker restarts, set in cluster.toml:");
         println!("  [worker.put_away]");
         println!("  file = \"{}\"", res.file);
-        println!(
-            "  keep = \"{}\"",
-            format_bytes_exact(res.requested_keep_bytes)
-        );
+        println!("  keep = \"{}\"", format_bytes_exact(req_bytes));
     }
 }
 
@@ -272,9 +271,12 @@ pub fn format_watch_line(d: &WatchDecision) -> String {
         .ioctl_us
         .map(|u| format!(" ioctl={u}us"))
         .unwrap_or_default();
+    let psi_tag = match d.psi_metric {
+        crate::cli::PsiMetric::Full => format!("psi_full={:.2}", d.psi_full_avg10),
+        crate::cli::PsiMetric::Some => format!("psi_some={:.2}", d.psi_some_avg10),
+    };
     format!(
-        "[{action}{mode}] psi_full={:.2} room={} in_mem={} away={} keep={} -> {}{ioctl} ({})",
-        d.psi_full_avg10,
+        "[{action}{mode}] {psi_tag} room={} in_mem={} away={} keep={} -> {}{ioctl} ({})",
         format_bytes(d.room_bytes),
         format_bytes(d.in_memory_bytes),
         format_bytes(d.put_away_bytes),
