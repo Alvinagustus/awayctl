@@ -87,6 +87,24 @@ pub fn run_audit(
         });
     }
 
+    if held.regions > 0 && snap.entries.is_empty() {
+        findings.push(AuditFinding {
+            kind: "active_regions".to_string(),
+            severity: AuditSeverity::Blocker,
+            region: None,
+            machine_id: None,
+            own_layer: None,
+            held_bytes: Some(held.in_memory),
+            away_bytes: Some(held.put_away),
+            layer_depth: None,
+            in_held_json: None,
+            message: format!(
+                "kernel reports {} active region(s); virtax-install up refuses module swap until all regions are cleared",
+                held.regions
+            ),
+        });
+    }
+
     if held.layers > 0 && snap.entries.is_empty() {
         findings.push(AuditFinding {
             kind: "orphan_layers".to_string(),
@@ -131,22 +149,39 @@ pub fn run_audit(
                     entry.region
                 ),
             });
-        } else if !in_held_json {
+        } else {
             findings.push(AuditFinding {
-                kind: "unmatched_region".to_string(),
-                severity: AuditSeverity::Warning,
+                kind: "active_region".to_string(),
+                severity: AuditSeverity::Blocker,
                 region: Some(entry.region.clone()),
-                machine_id: None,
+                machine_id: machine_id.clone(),
                 own_layer: Some(entry.own.clone()),
                 held_bytes: Some(entry.held_bytes),
                 away_bytes: Some(entry.away_bytes),
                 layer_depth: Some(layer_depth),
-                in_held_json: Some(false),
+                in_held_json: Some(in_held_json),
                 message: format!(
-                    "region '{}' is live in kernel (taken={}, mapped={}) but absent from held.json",
+                    "region '{}' is still live in virtax_host.ko (taken={}, mapped={}); drain or stop VMs before swapping module",
                     entry.region, entry.taken, entry.mapped
                 ),
             });
+            if !in_held_json {
+                findings.push(AuditFinding {
+                    kind: "unmatched_region".to_string(),
+                    severity: AuditSeverity::Warning,
+                    region: Some(entry.region.clone()),
+                    machine_id: None,
+                    own_layer: Some(entry.own.clone()),
+                    held_bytes: Some(entry.held_bytes),
+                    away_bytes: Some(entry.away_bytes),
+                    layer_depth: Some(layer_depth),
+                    in_held_json: Some(false),
+                    message: format!(
+                        "region '{}' is live in kernel (taken={}, mapped={}) but absent from held.json",
+                        entry.region, entry.taken, entry.mapped
+                    ),
+                });
+            }
         }
 
         if entry.away_bytes > 0 {
@@ -215,7 +250,8 @@ pub fn run_audit(
         .filter(|f| f.severity == AuditSeverity::Warning)
         .count();
 
-    let drain_ready = blocker_count == 0 && held.put_away == 0;
+    let drain_ready =
+        blocker_count == 0 && held.put_away == 0 && held.regions == 0 && held.layers == 0;
 
     Ok(AuditReport {
         drain_ready,
@@ -370,9 +406,14 @@ mod tests {
         };
 
         let report = run_audit(&mock, &meta, DEFAULT_WARN_LAYERS, Vec::new()).unwrap();
-        assert!(report.drain_ready);
+        assert!(!report.drain_ready);
+        assert_eq!(report.blocker_count, 2);
         assert_eq!(report.warning_count, 1);
         assert_eq!(report.critical_count, 1);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.kind == "active_region" && f.severity == AuditSeverity::Blocker));
         assert!(report
             .findings
             .iter()

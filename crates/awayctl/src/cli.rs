@@ -104,8 +104,12 @@ pub struct KeepArgs {
     pub backing_file: Option<String>,
 
     /// Explicitly pass an empty backing file path to disable put_away
-    #[arg(long, conflicts_with_all = ["size", "backing_file"])]
+    #[arg(long, conflicts_with_all = ["size", "backing_file", "allow_zero"])]
     pub disable: bool,
+
+    /// Explicitly allow setting keep to 0 bytes (forces all guest memory to SSD)
+    #[arg(long)]
+    pub allow_zero: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -163,6 +167,10 @@ pub struct WatchArgs {
 
     #[arg(long)]
     pub log_file: Option<PathBuf>,
+
+    /// Restore worker.toml keep ceiling when watch exits on SIGINT/SIGTERM
+    #[arg(long)]
+    pub restore_on_exit: bool,
 
     #[arg(long)]
     pub dry_run: bool,

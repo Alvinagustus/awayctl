@@ -62,6 +62,8 @@ impl WatchConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchAction {
+    Init,
+    Restore,
     Tighten,
     Relax,
     RelaxRoomGuard,
@@ -251,10 +253,13 @@ impl WatchController {
 }
 
 /// Run the closed-loop PSI + room hysteresis watch loop until `SIGINT`/`SIGTERM`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_watch(
     control: &dyn VirtaxControl,
     backing_file: &str,
     initial_keep_bytes: u64,
+    sync_initial_keep: bool,
+    restore_keep_bytes: Option<u64>,
     psi_path: &Path,
     log_file: Option<&Path>,
     json_mode: bool,
@@ -279,8 +284,65 @@ pub fn run_watch(
         None => None,
     };
 
+    let mut emit_decision = |decision: &WatchDecision| -> Result<()> {
+        let json_line = serde_json::to_string(decision)?;
+        if let Some(ref mut logger) = file_logger {
+            writeln!(logger, "{json_line}")?;
+            logger.flush()?;
+        }
+        if json_mode {
+            println!("{json_line}");
+            let _ = std::io::stdout().flush();
+        } else {
+            println!("{}", crate::output::format_watch_line(decision));
+            let _ = std::io::stdout().flush();
+        }
+        Ok(())
+    };
+
     let mut current_keep = initial_keep_bytes;
     let interval = controller.config().interval;
+
+    if sync_initial_keep {
+        let psi = read_memory_psi(psi_path)?;
+        let held = control.held()?;
+        let psi_val = match controller.config().psi_metric {
+            PsiMetric::Full => psi.full.avg10,
+            PsiMetric::Some => psi.some.avg10,
+        };
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let mut init_decision = WatchDecision {
+            timestamp_ms,
+            psi_metric: controller.config().psi_metric,
+            psi_value: psi_val,
+            psi_full_avg10: psi.full.avg10,
+            psi_full_total_us: psi.full.total_us,
+            psi_some_avg10: psi.some.avg10,
+            in_memory_bytes: held.in_memory,
+            put_away_bytes: held.put_away,
+            room_bytes: held.room,
+            old_keep_bytes: initial_keep_bytes,
+            new_keep_bytes: initial_keep_bytes,
+            action: WatchAction::Init,
+            reason: "syncing initial keep ceiling to kernel at watch startup".to_string(),
+            applied: false,
+            dry_run: controller.config().dry_run,
+            ioctl_us: None,
+        };
+        if !controller.config().dry_run {
+            let res = control.put_away(backing_file, Some(initial_keep_bytes))?;
+            let effective = res.keeping_bytes.unwrap_or(initial_keep_bytes);
+            init_decision.applied = true;
+            init_decision.ioctl_us = Some(res.latency_us);
+            init_decision.new_keep_bytes = effective;
+            init_decision.room_bytes = res.room_bytes;
+            current_keep = effective;
+        }
+        emit_decision(&init_decision)?;
+    }
 
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
@@ -304,19 +366,7 @@ pub fn run_watch(
             }
         }
 
-        let json_line = serde_json::to_string(&decision)?;
-        if let Some(ref mut logger) = file_logger {
-            writeln!(logger, "{json_line}")?;
-            logger.flush()?;
-        }
-
-        if json_mode {
-            println!("{json_line}");
-            let _ = std::io::stdout().flush();
-        } else {
-            println!("{}", crate::output::format_watch_line(&decision));
-            let _ = std::io::stdout().flush();
-        }
+        emit_decision(&decision)?;
 
         // Sleep in small increments so Ctrl-C exits promptly.
         let deadline = Instant::now() + interval;
@@ -324,6 +374,46 @@ pub fn run_watch(
             let rem = deadline.saturating_duration_since(Instant::now());
             thread::sleep(rem.min(Duration::from_millis(100)));
         }
+    }
+
+    if let Some(target_keep) = restore_keep_bytes {
+        let psi = read_memory_psi(psi_path).unwrap_or_default();
+        let held = control.held().unwrap_or_default();
+        let psi_val = match controller.config().psi_metric {
+            PsiMetric::Full => psi.full.avg10,
+            PsiMetric::Some => psi.some.avg10,
+        };
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let mut restore_decision = WatchDecision {
+            timestamp_ms,
+            psi_metric: controller.config().psi_metric,
+            psi_value: psi_val,
+            psi_full_avg10: psi.full.avg10,
+            psi_full_total_us: psi.full.total_us,
+            psi_some_avg10: psi.some.avg10,
+            in_memory_bytes: held.in_memory,
+            put_away_bytes: held.put_away,
+            room_bytes: held.room,
+            old_keep_bytes: current_keep,
+            new_keep_bytes: target_keep,
+            action: WatchAction::Restore,
+            reason: "restoring keep ceiling on watch exit (--restore-on-exit)".to_string(),
+            applied: false,
+            dry_run: controller.config().dry_run,
+            ioctl_us: None,
+        };
+        if !controller.config().dry_run {
+            let res = control.put_away(backing_file, Some(target_keep))?;
+            let effective = res.keeping_bytes.unwrap_or(target_keep);
+            restore_decision.applied = true;
+            restore_decision.ioctl_us = Some(res.latency_us);
+            restore_decision.new_keep_bytes = effective;
+            restore_decision.room_bytes = res.room_bytes;
+        }
+        emit_decision(&restore_decision)?;
     }
 
     if let Some(ref mut logger) = file_logger {

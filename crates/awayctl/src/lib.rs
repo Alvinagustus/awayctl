@@ -79,6 +79,7 @@ pub fn execute_keep(
     requested_keep_bytes: Option<u64>,
     previous_keep_bytes: Option<u64>,
     disabled: bool,
+    allow_zero: bool,
 ) -> Result<KeepOutput> {
     if disabled && !backing_file.is_empty() {
         bail!("refusing non-empty backing file path when disabled=true");
@@ -88,6 +89,9 @@ pub fn execute_keep(
     }
     if !disabled && requested_keep_bytes == Some(awayctl_sys::NO_LIMIT) {
         bail!("refusing u64::MAX keep ceiling; pass --disable to remove the keep limit");
+    }
+    if !disabled && requested_keep_bytes == Some(0) && !allow_zero {
+        bail!("refusing keep=0 (forces all guest pages to SSD); pass --allow-zero to confirm, or --disable to remove the keep limit");
     }
     let keep_arg = if disabled { None } else { requested_keep_bytes };
     let res = control.put_away(backing_file, keep_arg)?;
@@ -153,6 +157,7 @@ mod tests {
             Some(256 * 1024 * 1024),
             Some(4 * 1024 * 1024 * 1024),
             false,
+            false,
         )
         .unwrap();
         assert_eq!(out.keeping_bytes, Some(256 * 1024 * 1024));
@@ -172,6 +177,7 @@ mod tests {
             Some(256 * 1024 * 1024),
             Some(256 * 1024 * 1024),
             true,
+            false,
         )
         .unwrap();
         assert!(disabled_out.disabled);
@@ -186,22 +192,57 @@ mod tests {
     #[test]
     fn execute_keep_rejects_empty_path_unless_disabled() {
         let mock = MockControl::default();
-        assert!(execute_keep(&mock, "", Some(256 * 1024 * 1024), None, false).is_err());
-        assert!(execute_keep(&mock, "/var/lib/virtax/away/memory", None, None, true).is_err());
+        assert!(execute_keep(&mock, "", Some(256 * 1024 * 1024), None, false, false).is_err());
+        assert!(execute_keep(
+            &mock,
+            "/var/lib/virtax/away/memory",
+            None,
+            None,
+            true,
+            false
+        )
+        .is_err());
         assert!(execute_keep(
             &mock,
             "/var/lib/virtax/away/memory",
             Some(awayctl_sys::NO_LIMIT),
             None,
-            false
+            false,
+            false,
+        )
+        .is_err());
+        assert!(execute_keep(
+            &mock,
+            "/var/lib/virtax/away/memory",
+            Some(0),
+            None,
+            false,
+            false,
         )
         .is_err());
         assert!(mock.with_put_away_calls().is_empty());
 
-        let dis = execute_keep(&mock, "", None, None, true).unwrap();
+        let zero_ok = execute_keep(
+            &mock,
+            "/var/lib/virtax/away/memory",
+            Some(0),
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(zero_ok.keeping_bytes, Some(0));
+
+        let dis = execute_keep(&mock, "", None, None, true, false).unwrap();
         assert!(dis.disabled);
         assert_eq!(dis.keeping_bytes, None);
-        assert_eq!(mock.with_put_away_calls(), vec![(String::new(), None)]);
+        assert_eq!(
+            mock.with_put_away_calls(),
+            vec![
+                ("/var/lib/virtax/away/memory".to_string(), Some(0)),
+                (String::new(), None)
+            ]
+        );
     }
 
     #[test]

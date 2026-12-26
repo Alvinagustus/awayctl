@@ -53,18 +53,18 @@ pub fn parse_bytes(raw: &str) -> Result<u64, ByteSizeError> {
 
     let multiplier = match unit_part.as_str() {
         "" | "b" => 1,
-        "kib" | "ki" => KIB,
-        "mib" | "mi" => MIB,
-        "gib" | "gi" => GIB,
-        "tib" | "ti" => TIB,
-        "kb" | "k" => KB,
-        "mb" | "m" => MB,
-        "gb" | "g" => GB,
-        "tb" | "t" => TB,
+        "kib" | "ki" | "k" => KIB,
+        "mib" | "mi" | "m" => MIB,
+        "gib" | "gi" | "g" => GIB,
+        "tib" | "ti" | "t" => TIB,
+        "kb" => KB,
+        "mb" => MB,
+        "gb" => GB,
+        "tb" => TB,
         _ => {
             return Err(ByteSizeError {
                 raw: raw.to_string(),
-                reason: "unknown unit (use B, KiB, MiB, GiB, TiB, KB, MB, GB, or TB)",
+                reason: "unknown unit (use B, K/KiB, M/MiB, G/GiB, T/TiB, KB, MB, GB, or TB)",
             });
         }
     };
@@ -126,6 +126,9 @@ mod tests {
         assert_eq!(parse_bytes("256MiB").unwrap(), 256 * 1024 * 1024);
         assert_eq!(parse_bytes("4GiB").unwrap(), 4 * 1024 * 1024 * 1024);
         assert_eq!(parse_bytes("4 GiB").unwrap(), 4 * 1024 * 1024 * 1024);
+        assert_eq!(parse_bytes("4G").unwrap(), 4 * 1024 * 1024 * 1024);
+        assert_eq!(parse_bytes("512M").unwrap(), 512 * 1024 * 1024);
+        assert_eq!(parse_bytes("1K").unwrap(), 1024);
         assert_eq!(parse_bytes("512MB").unwrap(), 512_000_000);
         assert_eq!(parse_bytes("2GB").unwrap(), 2_000_000_000);
         assert_eq!(parse_bytes("1_024B").unwrap(), 1024);

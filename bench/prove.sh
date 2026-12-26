@@ -246,6 +246,7 @@ for _ in $(seq 1 15); do
   fi
   sleep 1
 done
+sleep 2
 
 VMM_PIDS_BEFORE="$(pgrep -x virtax-vmm | sort | tr '\n' ' ' | xargs)"
 HB1_BEFORE="$(read_heartbeat "$M_HOT1")"
@@ -346,6 +347,7 @@ sudo timeout -s INT 20 "$AWAYCTL" watch \
   --min-room 256MiB \
   --cooldown 2 \
   --interval 1 \
+  --restore-on-exit \
   --json > "$TMP_DIR/p3_watch.jsonl" 2> "$TMP_DIR/p3_watch.stderr" &
 WATCH_PID=$!
 # Let watch perform at least one idle relax + cooldown first, then trigger bounded cgroup memory reclaim.

@@ -138,6 +138,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 requested_keep,
                 previous_keep,
                 args.disable,
+                args.allow_zero,
             )?;
             if args.json {
                 print_json(&result)?;
@@ -173,17 +174,26 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 eprintln!("{w}");
             }
             let explicit_initial = args.initial_keep.as_deref().map(parse_bytes).transpose()?;
+            let worker_keep = worker_cfg.and_then(|c| c.keep_bytes);
             let initial_keep = resolve_initial_keep(
                 explicit_initial,
-                worker_cfg.and_then(|c| c.keep_bytes),
+                worker_keep,
                 min_keep_bytes,
                 max_keep_bytes,
             );
+            let sync_initial_keep = explicit_initial.is_some() || worker_keep != Some(initial_keep);
+            let restore_keep = if args.restore_on_exit {
+                worker_keep.or(Some(initial_keep))
+            } else {
+                None
+            };
 
             run_watch(
                 &control,
                 &backing_file,
                 initial_keep,
+                sync_initial_keep,
+                restore_keep,
                 Path::new(DEFAULT_PSI_MEMORY_PATH),
                 args.log_file.as_deref(),
                 args.json,

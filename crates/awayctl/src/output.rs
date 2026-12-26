@@ -259,6 +259,8 @@ pub fn print_keep_human(res: &KeepOutput) {
 
 pub fn format_watch_line(d: &WatchDecision) -> String {
     let action = match d.action {
+        WatchAction::Init => "INIT",
+        WatchAction::Restore => "RESTORE",
         WatchAction::Tighten => "TIGHTEN",
         WatchAction::Relax => "RELAX",
         WatchAction::RelaxRoomGuard => "RELAX_ROOM_GUARD",
