@@ -4,21 +4,9 @@
 
 A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control`: the kernel atomically updates `keep` and kicks eviction in **59 us** (median **33 us** across all three Proof 1 calls), moving 1.07 GiB to SSD while every microVM stays running on the exact same VMM PID.
 
-```text
-$ sudo awayctl keep 256MiB --json
-{
-  "file": "/var/lib/virtax/away/memory",
-  "disabled": false,
-  "previous_keep_bytes": 4294967296,
-  "requested_keep_bytes": 268435456,
-  "keeping_bytes": 268435456,
-  "room_bytes": 4294967296,
-  "latency_us": 59,
-  "ephemeral": true
-}
-```
+![Live terminal output of awayctl keep 256MiB and awayctl top on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
-<sub>Verbatim output from [results/proof.json](results/proof.json) on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 59 us with zero VM restarts and zero <code>-EBUSY</code> errors.</sub>
+<sub>Verbatim CLI output rendered from [results/proof.json](results/proof.json) on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 59 us with zero VM restarts, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>.</sub>
 
 **Demo video (2:34):** [Watch on YouTube](https://youtu.be/zVQCIzUI_Sw)
 
@@ -80,6 +68,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 │   └── awayctl/              # CLI, held.json CoW attribution, drain audit, watch loop
 ├── bench/
 │   └── prove.sh              # Automated 3-proof live test harness
+├── docs/assets/              # Terminal captures rendered from results/proof.json
 └── results/
     └── proof.json            # Full raw JSON output from bench/prove.sh on Virtax 0.1.21
 ```
@@ -153,17 +142,9 @@ Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virta
 
 Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`. The full raw output is committed in [results/proof.json](results/proof.json).
 
-```text
-# Proof 3 applied transitions from results/proof.json (awayctl watch --initial-keep 768MiB --restore-on-exit):
-init    psi_some=0.00  768 MiB ->  768 MiB  ioctl=39us
-relax   psi_some=0.00  768 MiB ->  896 MiB  ioctl=9us
-tighten psi_some=2.89  896 MiB ->  768 MiB  ioctl=30us
-tighten psi_some=3.82  768 MiB ->  640 MiB  ioctl=6us
-tighten psi_some=4.76  640 MiB ->  512 MiB  ioctl=8us
-tighten psi_some=4.26  512 MiB ->  384 MiB  ioctl=7us
-tighten psi_some=3.48  384 MiB ->  256 MiB  ioctl=6us
-restore psi_some=1.56  256 MiB -> 4096 MiB  ioctl=14us
-```
+![Live terminal trace of awayctl watch hysteresis loop on Virtax 0.1.21](docs/assets/terminal-watch.png)
+
+<sub>Verbatim <code>awayctl watch</code> transition lines from Proof 3 in [results/proof.json](results/proof.json): <code>INIT</code> (39 us), <code>COOLDOWN</code>, <code>RELAX</code> (9 us), 5x <code>TIGHTEN</code> (6-30 us under <code>psi_some_avg10</code> up to 4.76), <code>HOLD</code> at 256 MiB, and <code>RESTORE</code> (14 us back to 4.00 GiB on <code>SIGINT</code>/<code>SIGTERM</code>).</sub>
 
 | Proof | Result | Measured on live Virtax `0.1.21` ([results/proof.json](results/proof.json)) |
 | :--- | :--- | :--- |
