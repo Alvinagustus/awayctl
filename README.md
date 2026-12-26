@@ -69,6 +69,58 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
     └── prove.sh        # Automated 3-proof live test harness (writes results/proof.json)
 ```
 
+## Install & quick start
+
+### Prerequisites
+
+- A Linux x86-64 Virtax worker with `/dev/virtax-control` and host module ABI 2 or later (`cat /sys/module/virtax_host/parameters/abi`)
+- `put_away` configured on the worker (`/etc/virtax/worker.toml`)
+- `sudo` / root access (required to open `/dev/virtax-control`)
+- Rust toolchain (edition 2021; `cargo` + `rustc`)
+
+### Clone, build & install
+
+```bash
+git clone https://github.com/Alvinagustus/awayctl.git
+cd awayctl
+cargo build --release
+sudo install -m 755 target/release/awayctl /usr/local/bin/awayctl
+```
+
+### Run on any Virtax worker
+
+```bash
+# 1. Confirm host module ABI >= 2
+cat /sys/module/virtax_host/parameters/abi
+
+# 2. Check node-wide memory, put_away room, worker.toml config, and PSI
+sudo awayctl status --json
+
+# 3. Inspect per-VM RAM vs SSD swap and shared Point layers
+sudo awayctl top --sort total
+sudo awayctl layers --shared-only
+
+# 4. Pre-flight check before upgrading virtax_host.ko (exit 0 = clean, 2 = blockers)
+sudo awayctl audit --drain-check --warn-layers 8
+
+# 5. Adjust the live keep ceiling without draining the worker or restarting VMs
+sudo awayctl keep 256MiB
+
+# 6. Run closed-loop PSI and swap-room hysteresis control (dry-run first)
+sudo awayctl watch \
+  --min-keep 256MiB --max-keep 4GiB --initial-keep 768MiB \
+  --step 128MiB --psi-high 5.0 --psi-low 0.5 \
+  --min-room 256MiB --cooldown 2 --interval 1 --dry-run --json
+```
+
+### Run offline tests (no Virtax host required)
+
+```bash
+cargo test --workspace
+```
+
+All **37 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` buffer growth, CoW attribution math, `--disable` conflicts, audit exit codes, and `watch` hysteresis.
+
 ## Commands
 
 Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virtax-control` is root-only.
@@ -81,18 +133,6 @@ Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virta
 | `audit` | Checks active swap holders, global `put_away > 0`, unmapped orphan regions, and deep layer chains. With `--drain-check`, exits `2` on blockers and `0` when clear. |
 | `keep <size>` | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Use `--disable` to explicitly pass an empty path. |
 | `watch` | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-high`, `--psi-low`, `--min-room`, `--cooldown`, `--dry-run`, `--log-file`). |
-
-```bash
-sudo ./target/release/awayctl status --json
-sudo ./target/release/awayctl top --sort total
-sudo ./target/release/awayctl layers --shared-only
-sudo ./target/release/awayctl audit --drain-check --warn-layers 8
-sudo ./target/release/awayctl keep 256MiB
-sudo ./target/release/awayctl watch \
-  --min-keep 256MiB --max-keep 4GiB --initial-keep 768MiB \
-  --step 128MiB --psi-high 5.0 --psi-low 0.5 \
-  --min-room 256MiB --cooldown 2 --interval 1 --dry-run --json
-```
 
 ## Proof, not promises
 
@@ -125,17 +165,6 @@ bash bench/prove.sh
 ```
 
 `prove.sh` spins up temporary Alpine microVMs and a Point, runs Proofs 1 to 3, writes `results/proof.json`, restores `keep` to `4GiB`, removes all temporary VMs and disks, and verifies `audit --drain-check` exits `0`.
-
-## Build & test
-
-Rust edition 2021 on Linux x86-64:
-
-```bash
-cargo build --release
-cargo test --workspace
-```
-
-All **37 unit tests** run offline against `MockControl` (no live Virtax host required), covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` buffer growth, CoW attribution math, `--disable` conflicts, audit exit codes, and `watch` hysteresis.
 
 ## What was built for the hackathon
 
