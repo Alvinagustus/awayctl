@@ -112,7 +112,25 @@ pub fn build_attribution(
     let mut dedup_holds_bytes = 0u64;
 
     for (layer_name, refcount) in &layer_refcounts {
-        let holds = control.holds(layer_name)?;
+        let holds = match control.holds(layer_name) {
+            Ok(h) => h,
+            Err(SysError::Ioctl {
+                op: "HOLDS",
+                ref source,
+            }) if source.kind() == std::io::ErrorKind::NotFound => {
+                warnings.push(format!(
+                    "layer '{layer_name}' vanished before HOLDS(8) (-ENOENT); skipping"
+                ));
+                continue;
+            }
+            Err(SysError::KernelFailure { op: "HOLDS", code }) => {
+                warnings.push(format!(
+                    "layer '{layer_name}' unavailable during HOLDS(8) (kernel failure code {code}); skipping"
+                ));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         dedup_holds_bytes = dedup_holds_bytes.saturating_add(holds.total_bytes);
         layer_totals.insert(layer_name.clone(), (holds.total_bytes, *refcount));
 
@@ -425,5 +443,58 @@ mod tests {
         assert!(!report.regions[0].mapped_in_metadata);
         assert_eq!(report.regions[0].unique_bytes, 8192);
         assert_eq!(report.reconciliation.holds_vs_kernel_delta_bytes, 0);
+    }
+
+    #[test]
+    fn skips_vanished_layer_on_enoent_with_warning() {
+        struct VanishingControl;
+        impl VirtaxControl for VanishingControl {
+            fn held(&self) -> Result<HostHeld, SysError> {
+                Ok(HostHeld {
+                    in_memory: 0,
+                    put_away: 0,
+                    room: 4096,
+                    layers: 0,
+                    regions: 1,
+                })
+            }
+            fn regions(&self) -> Result<RegionsSnapshot, SysError> {
+                Ok(RegionsSnapshot {
+                    entries: vec![ListedRegion {
+                        region: "reg-gone".into(),
+                        own: "lay-gone".into(),
+                        memory: "mem-gone".into(),
+                        size_bytes: 4096,
+                        held_bytes: 0,
+                        away_bytes: 0,
+                        taken: false,
+                        mapped: false,
+                    }],
+                    kernel_total: 1,
+                    duplicates_dropped: 0,
+                })
+            }
+            fn holds(&self, _layer: &str) -> Result<awayctl_sys::LayerHolds, SysError> {
+                Err(SysError::Ioctl {
+                    op: "HOLDS",
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "no such layer"),
+                })
+            }
+            fn put_away(
+                &self,
+                _backing_file: &str,
+                _keep_bytes: Option<u64>,
+            ) -> Result<awayctl_sys::PutAwayResult, SysError> {
+                unreachable!()
+            }
+        }
+
+        let report =
+            build_attribution(&VanishingControl, &HeldMetadata::default(), Vec::new()).unwrap();
+        assert!(report.layers.is_empty());
+        assert!(report
+            .warnings
+            .iter()
+            .any(|w| w.contains("lay-gone") && w.contains("-ENOENT")));
     }
 }

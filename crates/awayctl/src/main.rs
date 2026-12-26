@@ -31,10 +31,9 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
-    let control = DeviceControl::open_default()?;
-
     match cli.command {
         Command::Status(args) => {
+            let control = DeviceControl::open_default()?;
             let held = control.held()?;
             let mut warnings = Vec::new();
             let worker_put_away = match load_worker_config(&args.worker_config) {
@@ -45,7 +44,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     None
                 }
             };
-            let psi = read_memory_psi(Path::new(DEFAULT_PSI_MEMORY_PATH))?;
+            let psi = match read_memory_psi(Path::new(DEFAULT_PSI_MEMORY_PATH)) {
+                Ok(p) => Some(p),
+                Err(err) => {
+                    warnings.push(err.to_string());
+                    eprintln!("warning: {err}");
+                    None
+                }
+            };
             let status = StatusOutput {
                 abi_version: control.abi_version(),
                 held,
@@ -62,6 +68,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
 
         Command::Top(args) => {
+            let control = DeviceControl::open_default()?;
             let (meta, warning) = load_held_json_or_empty(&args.held_json);
             let mut warnings = Vec::new();
             if let Some(w) = warning {
@@ -79,6 +86,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
 
         Command::Layers(args) => {
+            let control = DeviceControl::open_default()?;
             let (meta, warning) = load_held_json_or_empty(&args.held_json);
             let mut warnings = Vec::new();
             if let Some(w) = warning {
@@ -98,6 +106,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
 
         Command::Audit(args) => {
+            let control = DeviceControl::open_default()?;
             let (meta, warning) = load_held_json_or_empty(&args.held_json);
             let mut warnings = Vec::new();
             if let Some(w) = warning {
@@ -117,21 +126,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
 
         Command::Keep(args) => {
-            let (backing_file, worker_cfg, warning) = resolve_backing_file(
-                &args.worker_config,
-                args.backing_file.as_deref(),
-                args.disable,
-            )?;
-            if let Some(w) = warning {
-                eprintln!("{w}");
-            }
             let requested_keep = if args.disable {
                 None
             } else {
                 let raw = args.size.as_deref().unwrap_or_default();
                 Some(parse_bytes(raw)?)
             };
+            let (backing_file, worker_cfg, warnings) = resolve_backing_file(
+                &args.worker_config,
+                args.backing_file.as_deref(),
+                args.disable,
+            )?;
+            for w in warnings {
+                eprintln!("{w}");
+            }
             let previous_keep = worker_cfg.and_then(|c| c.keep_bytes);
+            let control = DeviceControl::open_default()?;
             let result = execute_keep(
                 &control,
                 &backing_file,
@@ -168,9 +178,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             cfg.validate()?;
 
-            let (backing_file, worker_cfg, warning) =
+            let (backing_file, worker_cfg, warnings) =
                 resolve_backing_file(&args.worker_config, args.backing_file.as_deref(), false)?;
-            if let Some(w) = warning {
+            for w in warnings {
                 eprintln!("{w}");
             }
             let explicit_initial = args.initial_keep.as_deref().map(parse_bytes).transpose()?;
@@ -188,6 +198,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 None
             };
 
+            let control = DeviceControl::open_default()?;
             run_watch(
                 &control,
                 &backing_file,

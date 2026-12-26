@@ -13,7 +13,7 @@ pub struct StatusOutput {
     pub abi_version: u32,
     pub held: HostHeld,
     pub worker_put_away: Option<WorkerPutAwayConfig>,
-    pub psi: MemoryPsi,
+    pub psi: Option<MemoryPsi>,
     pub warnings: Vec<String>,
 }
 
@@ -65,21 +65,22 @@ pub fn print_status_human(status: &StatusOutput) {
         }
     }
 
-    println!("Memory PSI (/proc/pressure/memory):");
-    println!(
-        "  some      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
-        status.psi.some.avg10,
-        status.psi.some.avg60,
-        status.psi.some.avg300,
-        status.psi.some.total_us
-    );
-    println!(
-        "  full      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
-        status.psi.full.avg10,
-        status.psi.full.avg60,
-        status.psi.full.avg300,
-        status.psi.full.total_us
-    );
+    match status.psi {
+        Some(psi) => {
+            println!("Memory PSI (/proc/pressure/memory):");
+            println!(
+                "  some      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
+                psi.some.avg10, psi.some.avg60, psi.some.avg300, psi.some.total_us
+            );
+            println!(
+                "  full      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
+                psi.full.avg10, psi.full.avg60, psi.full.avg300, psi.full.total_us
+            );
+        }
+        None => {
+            println!("Memory PSI (/proc/pressure/memory): unavailable");
+        }
+    }
 }
 
 fn print_reconciliation_footer(rec: &Reconciliation) {
@@ -134,11 +135,7 @@ pub fn print_top_human(report: &AttributionReport) {
 }
 
 pub fn print_layers_human(report: &AttributionReport, shared_only: bool) {
-    let rows: Vec<_> = report
-        .layers
-        .iter()
-        .filter(|l| !shared_only || l.is_shared)
-        .collect();
+    let rows = &report.layers;
 
     if rows.is_empty() {
         println!(
@@ -252,7 +249,7 @@ pub fn print_keep_human(res: &KeepOutput) {
         println!();
         println!("To persist across virtax-worker restarts, set in cluster.toml:");
         println!("  [worker.put_away]");
-        println!("  file = \"{}\"", res.file);
+        println!("  file = {:?}", res.file);
         println!("  keep = \"{}\"", format_bytes_exact(req_bytes));
     }
 }

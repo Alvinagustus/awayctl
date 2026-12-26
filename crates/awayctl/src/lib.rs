@@ -22,27 +22,29 @@ pub fn resolve_backing_file(
     worker_config_path: &Path,
     override_path: Option<&str>,
     allow_disable: bool,
-) -> Result<(String, Option<WorkerPutAwayConfig>, Option<String>)> {
+) -> Result<(String, Option<WorkerPutAwayConfig>, Vec<String>)> {
+    let mut warnings = Vec::new();
     let worker_cfg = match load_worker_config(worker_config_path) {
         Ok(cfg) => cfg,
         Err(err) => {
             if override_path.is_some() || allow_disable {
-                return finish_resolve(None, override_path, allow_disable, Some(err.to_string()));
+                warnings.push(err.to_string());
+                return finish_resolve(None, override_path, allow_disable, warnings);
             }
             return Err(err.into());
         }
     };
-    finish_resolve(worker_cfg, override_path, allow_disable, None)
+    finish_resolve(worker_cfg, override_path, allow_disable, warnings)
 }
 
 fn finish_resolve(
     worker_cfg: Option<WorkerPutAwayConfig>,
     override_path: Option<&str>,
     allow_disable: bool,
-    mut warning: Option<String>,
-) -> Result<(String, Option<WorkerPutAwayConfig>, Option<String>)> {
+    mut warnings: Vec<String>,
+) -> Result<(String, Option<WorkerPutAwayConfig>, Vec<String>)> {
     if allow_disable {
-        return Ok((String::new(), worker_cfg, warning));
+        return Ok((String::new(), worker_cfg, warnings));
     }
 
     if let Some(explicit) = override_path {
@@ -56,11 +58,11 @@ fn finish_resolve(
             .map(|c| c.file.as_str())
             .unwrap_or("<none>");
         if explicit != configured {
-            warning = Some(format!(
+            warnings.push(format!(
                 "warning: overriding backing file '{configured}' with '{explicit}'; switching files may fail with -EBUSY while pages are put away"
             ));
         }
-        return Ok((explicit.to_string(), worker_cfg, warning));
+        return Ok((explicit.to_string(), worker_cfg, warnings));
     }
 
     let Some(ref cfg) = worker_cfg else {
@@ -69,7 +71,7 @@ fn finish_resolve(
     if cfg.file.is_empty() {
         bail!("configured [own.put_away].file is empty; refusing empty path unless --disable is passed");
     }
-    Ok((cfg.file.clone(), worker_cfg, warning))
+    Ok((cfg.file.clone(), worker_cfg, warnings))
 }
 
 /// Execute an atomic `PUT_AWAY(11)` keep update against `VirtaxControl`.
@@ -90,8 +92,12 @@ pub fn execute_keep(
     if !disabled && requested_keep_bytes == Some(awayctl_sys::NO_LIMIT) {
         bail!("refusing u64::MAX keep ceiling; pass --disable to remove the keep limit");
     }
-    if !disabled && requested_keep_bytes == Some(0) && !allow_zero {
-        bail!("refusing keep=0 (forces all guest pages to SSD); pass --allow-zero to confirm, or --disable to remove the keep limit");
+    if !disabled && requested_keep_bytes.is_some_and(|k| k < awayctl_sys::PAGE_SIZE) && !allow_zero
+    {
+        bail!(
+            "refusing keep < {} B (virtax_host.ko truncates keep / 4096 to 0 pages, forcing all guest memory to SSD); pass --allow-zero to confirm, or --disable to remove the keep limit",
+            awayctl_sys::PAGE_SIZE
+        );
     }
     let keep_arg = if disabled { None } else { requested_keep_bytes };
     let res = control.put_away(backing_file, keep_arg)?;
@@ -122,15 +128,25 @@ mod tests {
         )
         .unwrap();
 
-        let (file, cfg, warn) = resolve_backing_file(&path, None, false).unwrap();
+        let (file, cfg, warns) = resolve_backing_file(&path, None, false).unwrap();
         assert_eq!(file, "/var/lib/virtax/away/memory");
         assert_eq!(cfg.unwrap().keep_bytes, Some(4_294_967_296));
-        assert!(warn.is_none());
+        assert!(warns.is_empty());
 
-        let (file_ov, _, warn_ov) =
+        let (file_ov, _, warns_ov) =
             resolve_backing_file(&path, Some("/mnt/other/away"), false).unwrap();
         assert_eq!(file_ov, "/mnt/other/away");
-        assert!(warn_ov.unwrap().contains("overriding backing file"));
+        assert!(warns_ov
+            .iter()
+            .any(|w| w.contains("overriding backing file")));
+
+        let (_, _, warns_missing) = resolve_backing_file(
+            Path::new("/nonexistent/worker.toml"),
+            Some("/mnt/other/away"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(warns_missing.len(), 2);
 
         assert!(resolve_backing_file(&path, Some(""), false).is_err());
 
@@ -215,6 +231,15 @@ mod tests {
             &mock,
             "/var/lib/virtax/away/memory",
             Some(0),
+            None,
+            false,
+            false,
+        )
+        .is_err());
+        assert!(execute_keep(
+            &mock,
+            "/var/lib/virtax/away/memory",
+            Some(2048),
             None,
             false,
             false,

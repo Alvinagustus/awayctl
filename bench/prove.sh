@@ -38,6 +38,7 @@ CREATED_MACHINES=()
 CREATED_POINTS=()
 CREATED_DISKS=()
 WATCH_PID=""
+ORIG_KEEP_BYTES="4294967296"
 CLEANUP_DONE=0
 PROOF_WRITTEN=0
 
@@ -100,13 +101,14 @@ cleanup() {
 
   if [[ -n "$WATCH_PID" ]]; then
     echo "[cleanup] stopping watch process $WATCH_PID..." >&2
-    kill -INT "$WATCH_PID" 2>/dev/null || true
+    sudo kill -INT "$WATCH_PID" 2>/dev/null || true
     wait "$WATCH_PID" 2>/dev/null || true
     WATCH_PID=""
   fi
 
-  echo "[cleanup] restoring put_away keep to 4GiB..." >&2
-  sudo "$AWAYCTL" keep 4GiB --json >/dev/null 2>&1 || true
+  echo "[cleanup] restoring put_away keep to ${ORIG_KEEP_BYTES} B..." >&2
+  local restore_exit=0
+  sudo "$AWAYCTL" keep "$ORIG_KEEP_BYTES" --json >/dev/null 2>&1 || restore_exit=$?
 
   for mch in "${CREATED_MACHINES[@]:-}"; do
     [[ -z "$mch" ]] && continue
@@ -147,15 +149,18 @@ cleanup() {
   echo "[cleanup] final audit --drain-check exit=$final_audit_exit" >&2
 
   if [[ "$PROOF_WRITTEN" -eq 1 && -f "$RESULTS_PATH" ]]; then
-    python3 - "$RESULTS_PATH" "$final_audit_exit" "$final_audit_json" <<'PYEOF'
+    python3 - "$RESULTS_PATH" "$final_audit_exit" "$final_audit_json" "$ORIG_KEEP_BYTES" "$restore_exit" <<'PYEOF'
 import json, sys
 path = sys.argv[1]
 exit_code = int(sys.argv[2])
 audit_obj = json.loads(sys.argv[3]) if sys.argv[3].strip() else {}
+orig_keep = int(sys.argv[4])
+restore_exit = int(sys.argv[5])
 with open(path, "r", encoding="utf-8") as f:
     data = json.load(f)
 data["cleanup"] = {
-    "restored_keep_bytes": 4294967296,
+    "restored_keep_bytes": orig_keep if restore_exit == 0 else None,
+    "restore_exit_code": restore_exit,
     "audit_exit_code": exit_code,
     "drain_ready": audit_obj.get("drain_ready", False),
     "blocker_count": audit_obj.get("blocker_count", -1),
@@ -195,7 +200,13 @@ if [[ -z "$BASE_DISK_ID" ]]; then
 fi
 echo "[setup] using base disk $BASE_DISK_ID ($BASE_DISK_NAME)"
 
-sudo "$AWAYCTL" keep 4GiB --json >/dev/null
+ORIG_KEEP_FROM_WORKER="$(sudo "$AWAYCTL" status --json | json_get "worker_put_away.keep_bytes" || true)"
+if [[ "$ORIG_KEEP_FROM_WORKER" =~ ^[0-9]+$ && "$ORIG_KEEP_FROM_WORKER" -ge 4096 ]]; then
+  ORIG_KEEP_BYTES="$ORIG_KEEP_FROM_WORKER"
+fi
+echo "[setup] original worker keep ceiling: ${ORIG_KEEP_BYTES} B"
+
+sudo "$AWAYCTL" keep "$ORIG_KEEP_BYTES" --json >/dev/null
 
 copy_disk() {
   local name="$1"
@@ -254,20 +265,26 @@ HB2_BEFORE="$(read_heartbeat "$M_HOT2")"
 STATUS_BEFORE="$(sudo "$AWAYCTL" status --json)"
 
 echo "[proof1] calling awayctl keep 256MiB..."
+set +e
 KEEP_256="$(sudo "$AWAYCTL" keep 256MiB --json)"
 KEEP_256_EXIT=$?
+set -e
 sleep 4
 STATUS_AFTER_256="$(sudo "$AWAYCTL" status --json)"
 
 echo "[proof1] calling awayctl keep 128MiB while put_away > 0..."
+set +e
 KEEP_128="$(sudo "$AWAYCTL" keep 128MiB --json)"
 KEEP_128_EXIT=$?
+set -e
 sleep 3
 STATUS_AFTER_128="$(sudo "$AWAYCTL" status --json)"
 
 echo "[proof1] calling awayctl keep 4GiB (relax)..."
+set +e
 KEEP_4G="$(sudo "$AWAYCTL" keep 4GiB --json)"
 KEEP_4G_EXIT=$?
+set -e
 sleep 2
 STATUS_AFTER_4G="$(sudo "$AWAYCTL" status --json)"
 

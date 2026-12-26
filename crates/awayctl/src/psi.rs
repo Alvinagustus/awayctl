@@ -33,6 +33,20 @@ pub struct MemoryPsi {
     pub full: PsiLine,
 }
 
+fn parse_psi_f64(val: &str, field: &str, path_hint: &str) -> Result<f64, PsiError> {
+    let parsed: f64 = val.parse().map_err(|_| PsiError::Parse {
+        path: path_hint.to_string(),
+        reason: format!("invalid {field} '{val}'"),
+    })?;
+    if !parsed.is_finite() || parsed < 0.0 {
+        return Err(PsiError::Parse {
+            path: path_hint.to_string(),
+            reason: format!("{field} must be a finite non-negative number, got '{val}'"),
+        });
+    }
+    Ok(parsed)
+}
+
 fn parse_psi_line(line: &str, path_hint: &str) -> Result<PsiLine, PsiError> {
     let mut out = PsiLine::default();
     let mut saw_avg10 = false;
@@ -43,23 +57,14 @@ fn parse_psi_line(line: &str, path_hint: &str) -> Result<PsiLine, PsiError> {
         };
         match key {
             "avg10" => {
-                out.avg10 = val.parse().map_err(|_| PsiError::Parse {
-                    path: path_hint.to_string(),
-                    reason: format!("invalid avg10 '{val}'"),
-                })?;
+                out.avg10 = parse_psi_f64(val, "avg10", path_hint)?;
                 saw_avg10 = true;
             }
             "avg60" => {
-                out.avg60 = val.parse().map_err(|_| PsiError::Parse {
-                    path: path_hint.to_string(),
-                    reason: format!("invalid avg60 '{val}'"),
-                })?;
+                out.avg60 = parse_psi_f64(val, "avg60", path_hint)?;
             }
             "avg300" => {
-                out.avg300 = val.parse().map_err(|_| PsiError::Parse {
-                    path: path_hint.to_string(),
-                    reason: format!("invalid avg300 '{val}'"),
-                })?;
+                out.avg300 = parse_psi_f64(val, "avg300", path_hint)?;
             }
             "total" => {
                 out.total_us = val.parse().map_err(|_| PsiError::Parse {
@@ -149,5 +154,19 @@ full avg10=4.50 avg60=2.10 avg300=0.50 total=123456
             parse_memory_psi(sample, "psi"),
             Err(PsiError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_non_finite_and_negative_psi_values() {
+        for bad in [
+            "some avg10=NaN avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+            "some avg10=inf avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+            "some avg10=-1.0 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        ] {
+            assert!(matches!(
+                parse_memory_psi(bad, "psi"),
+                Err(PsiError::Parse { .. })
+            ));
+        }
     }
 }

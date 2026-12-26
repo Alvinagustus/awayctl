@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use awayctl_sys::{HostHeld, VirtaxControl};
+use awayctl_sys::{HostHeld, VirtaxControl, NO_LIMIT, PAGE_SIZE};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::PsiMetric;
@@ -29,6 +29,16 @@ pub struct WatchConfig {
 
 impl WatchConfig {
     pub fn validate(&self) -> Result<()> {
+        if self.min_keep_bytes < PAGE_SIZE {
+            bail!(
+                "--min-keep ({} B) must be >= {} B (1 page)",
+                self.min_keep_bytes,
+                PAGE_SIZE
+            );
+        }
+        if self.max_keep_bytes == NO_LIMIT {
+            bail!("--max-keep must be < u64::MAX (NO_LIMIT)");
+        }
         if self.min_keep_bytes > self.max_keep_bytes {
             bail!(
                 "--min-keep ({}) must be <= --max-keep ({})",
@@ -36,8 +46,33 @@ impl WatchConfig {
                 self.max_keep_bytes
             );
         }
-        if self.step_bytes == 0 {
-            bail!("--step must be greater than 0 bytes");
+        if self.step_bytes < PAGE_SIZE {
+            bail!(
+                "--step ({} B) must be >= {} B (1 page)",
+                self.step_bytes,
+                PAGE_SIZE
+            );
+        }
+        if !self.min_keep_bytes.is_multiple_of(PAGE_SIZE) {
+            bail!(
+                "--min-keep ({} B) must be a multiple of {} B (4 KiB) to match virtax_host.ko page alignment",
+                self.min_keep_bytes,
+                PAGE_SIZE
+            );
+        }
+        if !self.max_keep_bytes.is_multiple_of(PAGE_SIZE) {
+            bail!(
+                "--max-keep ({} B) must be a multiple of {} B (4 KiB) to match virtax_host.ko page alignment",
+                self.max_keep_bytes,
+                PAGE_SIZE
+            );
+        }
+        if !self.step_bytes.is_multiple_of(PAGE_SIZE) {
+            bail!(
+                "--step ({} B) must be a multiple of {} B (4 KiB) to match virtax_host.ko page alignment",
+                self.step_bytes,
+                PAGE_SIZE
+            );
         }
         if !self.psi_low.is_finite() || !self.psi_high.is_finite() {
             bail!("PSI thresholds must be finite numbers");
@@ -98,17 +133,17 @@ pub struct WatchDecision {
     pub ioctl_us: Option<u64>,
 }
 
-/// Resolve the starting `keep` ceiling for `watch` and clamp it into `[min_keep, max_keep]`.
+/// Resolve the starting `keep` ceiling for `watch`, aligning down to `PAGE_SIZE`
+/// and clamping into `[min_keep, max_keep]`.
 pub fn resolve_initial_keep(
     explicit: Option<u64>,
     worker_keep: Option<u64>,
     min_keep: u64,
     max_keep: u64,
 ) -> u64 {
-    explicit
-        .or(worker_keep)
-        .unwrap_or(max_keep)
-        .clamp(min_keep, max_keep)
+    let raw = explicit.or(worker_keep).unwrap_or(max_keep);
+    let aligned = (raw / PAGE_SIZE) * PAGE_SIZE;
+    aligned.clamp(min_keep, max_keep)
 }
 
 /// Pure hysteresis state machine for adaptive `keep` control.
@@ -252,6 +287,89 @@ impl WatchController {
     }
 }
 
+fn sleep_interruptible(running: &AtomicBool, duration: Duration) {
+    let deadline = Instant::now() + duration;
+    while running.load(Ordering::SeqCst) && Instant::now() < deadline {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(rem.min(Duration::from_millis(100)));
+    }
+}
+
+fn build_direct_decision(
+    cfg: &WatchConfig,
+    psi: &MemoryPsi,
+    held: &HostHeld,
+    old_keep_bytes: u64,
+    new_keep_bytes: u64,
+    action: WatchAction,
+    reason: String,
+) -> WatchDecision {
+    let psi_val = match cfg.psi_metric {
+        PsiMetric::Full => psi.full.avg10,
+        PsiMetric::Some => psi.some.avg10,
+    };
+    let timestamp_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    WatchDecision {
+        timestamp_ms,
+        psi_metric: cfg.psi_metric,
+        psi_value: psi_val,
+        psi_full_avg10: psi.full.avg10,
+        psi_full_total_us: psi.full.total_us,
+        psi_some_avg10: psi.some.avg10,
+        in_memory_bytes: held.in_memory,
+        put_away_bytes: held.put_away,
+        room_bytes: held.room,
+        old_keep_bytes,
+        new_keep_bytes,
+        action,
+        reason,
+        applied: false,
+        dry_run: cfg.dry_run,
+        ioctl_us: None,
+    }
+}
+
+fn apply_decision(
+    control: &dyn VirtaxControl,
+    backing_file: &str,
+    dry_run: bool,
+    decision: &mut WatchDecision,
+) -> Result<u64> {
+    if dry_run {
+        return Ok(decision.new_keep_bytes);
+    }
+    let res = control.put_away(backing_file, Some(decision.new_keep_bytes))?;
+    let effective = res.keeping_bytes.unwrap_or(decision.new_keep_bytes);
+    decision.applied = true;
+    decision.ioctl_us = Some(res.latency_us);
+    decision.new_keep_bytes = effective;
+    decision.room_bytes = res.room_bytes;
+    Ok(effective)
+}
+
+fn emit_decision(
+    file_logger: &mut Option<std::fs::File>,
+    json_mode: bool,
+    decision: &WatchDecision,
+) -> Result<()> {
+    let json_line = serde_json::to_string(decision)?;
+    if let Some(ref mut logger) = file_logger {
+        writeln!(logger, "{json_line}")?;
+        logger.flush()?;
+    }
+    if json_mode {
+        println!("{json_line}");
+        let _ = std::io::stdout().flush();
+    } else {
+        println!("{}", crate::output::format_watch_line(decision));
+        let _ = std::io::stdout().flush();
+    }
+    Ok(())
+}
+
 /// Run the closed-loop PSI + room hysteresis watch loop until `SIGINT`/`SIGTERM`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_watch(
@@ -284,142 +402,91 @@ pub fn run_watch(
         None => None,
     };
 
-    let mut emit_decision = |decision: &WatchDecision| -> Result<()> {
-        let json_line = serde_json::to_string(decision)?;
-        if let Some(ref mut logger) = file_logger {
-            writeln!(logger, "{json_line}")?;
-            logger.flush()?;
-        }
-        if json_mode {
-            println!("{json_line}");
-            let _ = std::io::stdout().flush();
-        } else {
-            println!("{}", crate::output::format_watch_line(decision));
-            let _ = std::io::stdout().flush();
-        }
-        Ok(())
-    };
-
     let mut current_keep = initial_keep_bytes;
     let interval = controller.config().interval;
 
-    if sync_initial_keep {
-        let psi = read_memory_psi(psi_path)?;
-        let held = control.held()?;
-        let psi_val = match controller.config().psi_metric {
-            PsiMetric::Full => psi.full.avg10,
-            PsiMetric::Some => psi.some.avg10,
-        };
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        let mut init_decision = WatchDecision {
-            timestamp_ms,
-            psi_metric: controller.config().psi_metric,
-            psi_value: psi_val,
-            psi_full_avg10: psi.full.avg10,
-            psi_full_total_us: psi.full.total_us,
-            psi_some_avg10: psi.some.avg10,
-            in_memory_bytes: held.in_memory,
-            put_away_bytes: held.put_away,
-            room_bytes: held.room,
-            old_keep_bytes: initial_keep_bytes,
-            new_keep_bytes: initial_keep_bytes,
-            action: WatchAction::Init,
-            reason: "syncing initial keep ceiling to kernel at watch startup".to_string(),
-            applied: false,
-            dry_run: controller.config().dry_run,
-            ioctl_us: None,
-        };
-        if !controller.config().dry_run {
-            let res = control.put_away(backing_file, Some(initial_keep_bytes))?;
-            let effective = res.keeping_bytes.unwrap_or(initial_keep_bytes);
-            init_decision.applied = true;
-            init_decision.ioctl_us = Some(res.latency_us);
-            init_decision.new_keep_bytes = effective;
-            init_decision.room_bytes = res.room_bytes;
-            current_keep = effective;
+    let loop_result: Result<()> = (|| {
+        if sync_initial_keep {
+            let now = Instant::now();
+            let psi = read_memory_psi(psi_path)?;
+            let held = control.held()?;
+            let mut init_decision = build_direct_decision(
+                controller.config(),
+                &psi,
+                &held,
+                initial_keep_bytes,
+                initial_keep_bytes,
+                WatchAction::Init,
+                "syncing initial keep ceiling to kernel at watch startup".to_string(),
+            );
+            current_keep = apply_decision(
+                control,
+                backing_file,
+                controller.config().dry_run,
+                &mut init_decision,
+            )?;
+            controller.record_change(now);
+            emit_decision(&mut file_logger, json_mode, &init_decision)?;
+            sleep_interruptible(&running, interval);
         }
-        emit_decision(&init_decision)?;
-    }
 
-    while running.load(Ordering::SeqCst) {
-        let now = Instant::now();
-        let psi = read_memory_psi(psi_path)?;
-        let held = control.held()?;
-        let mut decision = controller.evaluate(now, &psi, &held, current_keep);
+        while running.load(Ordering::SeqCst) {
+            let now = Instant::now();
+            let psi = read_memory_psi(psi_path)?;
+            let held = control.held()?;
+            let mut decision = controller.evaluate(now, &psi, &held, current_keep);
 
-        if decision.action.is_write() && decision.new_keep_bytes != current_keep {
-            if controller.config().dry_run {
-                current_keep = decision.new_keep_bytes;
-                controller.record_change(now);
-            } else {
-                let res = control.put_away(backing_file, Some(decision.new_keep_bytes))?;
-                let effective_keep = res.keeping_bytes.unwrap_or(decision.new_keep_bytes);
-                decision.applied = true;
-                decision.ioctl_us = Some(res.latency_us);
-                decision.new_keep_bytes = effective_keep;
-                decision.room_bytes = res.room_bytes;
-                current_keep = effective_keep;
+            if decision.action.is_write() && decision.new_keep_bytes != current_keep {
+                current_keep = apply_decision(
+                    control,
+                    backing_file,
+                    controller.config().dry_run,
+                    &mut decision,
+                )?;
                 controller.record_change(now);
             }
+
+            emit_decision(&mut file_logger, json_mode, &decision)?;
+            sleep_interruptible(&running, interval);
         }
 
-        emit_decision(&decision)?;
+        Ok(())
+    })();
 
-        // Sleep in small increments so Ctrl-C exits promptly.
-        let deadline = Instant::now() + interval;
-        while running.load(Ordering::SeqCst) && Instant::now() < deadline {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            thread::sleep(rem.min(Duration::from_millis(100)));
-        }
-    }
-
-    if let Some(target_keep) = restore_keep_bytes {
+    let restore_result: Result<()> = if let Some(target_keep) = restore_keep_bytes {
         let psi = read_memory_psi(psi_path).unwrap_or_default();
         let held = control.held().unwrap_or_default();
-        let psi_val = match controller.config().psi_metric {
-            PsiMetric::Full => psi.full.avg10,
-            PsiMetric::Some => psi.some.avg10,
-        };
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        let mut restore_decision = WatchDecision {
-            timestamp_ms,
-            psi_metric: controller.config().psi_metric,
-            psi_value: psi_val,
-            psi_full_avg10: psi.full.avg10,
-            psi_full_total_us: psi.full.total_us,
-            psi_some_avg10: psi.some.avg10,
-            in_memory_bytes: held.in_memory,
-            put_away_bytes: held.put_away,
-            room_bytes: held.room,
-            old_keep_bytes: current_keep,
-            new_keep_bytes: target_keep,
-            action: WatchAction::Restore,
-            reason: "restoring keep ceiling on watch exit (--restore-on-exit)".to_string(),
-            applied: false,
-            dry_run: controller.config().dry_run,
-            ioctl_us: None,
-        };
-        if !controller.config().dry_run {
-            let res = control.put_away(backing_file, Some(target_keep))?;
-            let effective = res.keeping_bytes.unwrap_or(target_keep);
-            restore_decision.applied = true;
-            restore_decision.ioctl_us = Some(res.latency_us);
-            restore_decision.new_keep_bytes = effective;
-            restore_decision.room_bytes = res.room_bytes;
+        let mut restore_decision = build_direct_decision(
+            controller.config(),
+            &psi,
+            &held,
+            current_keep,
+            target_keep,
+            WatchAction::Restore,
+            "restoring keep ceiling on watch exit (--restore-on-exit)".to_string(),
+        );
+        match apply_decision(
+            control,
+            backing_file,
+            controller.config().dry_run,
+            &mut restore_decision,
+        ) {
+            Ok(_) => {
+                let _ = emit_decision(&mut file_logger, json_mode, &restore_decision);
+                Ok(())
+            }
+            Err(err) => Err(err),
         }
-        emit_decision(&restore_decision)?;
-    }
+    } else {
+        Ok(())
+    };
 
     if let Some(ref mut logger) = file_logger {
-        logger.flush()?;
+        let _ = logger.flush();
     }
-    Ok(())
+
+    loop_result?;
+    restore_result
 }
 
 #[cfg(test)]
@@ -641,5 +708,34 @@ mod tests {
         );
         assert_eq!(d3.action, WatchAction::Relax);
         assert_eq!(d3.new_keep_bytes, 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn rejects_unaligned_and_sub_page_watch_bounds() {
+        let mut sub_page = base_config();
+        sub_page.min_keep_bytes = 2048;
+        assert!(sub_page.validate().is_err());
+
+        let mut unaligned_max = base_config();
+        unaligned_max.max_keep_bytes = 4_000_000_000;
+        assert!(unaligned_max.validate().is_err());
+
+        let mut no_limit_max = base_config();
+        no_limit_max.max_keep_bytes = NO_LIMIT;
+        assert!(no_limit_max.validate().is_err());
+
+        let mut sub_page_step = base_config();
+        sub_page_step.step_bytes = 2048;
+        assert!(sub_page_step.validate().is_err());
+
+        assert_eq!(
+            resolve_initial_keep(
+                Some(256 * 1024 * 1024 + 1234),
+                None,
+                128 * 1024 * 1024,
+                1024 * 1024 * 1024
+            ),
+            256 * 1024 * 1024
+        );
     }
 }
