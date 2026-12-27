@@ -177,6 +177,7 @@ Everything in this repository was written from scratch for the virtax holiday ha
 ## Known limits
 
 - **Live `keep` is ephemeral**: `awayctl keep` updates kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the change.
+- **Single-writer `watch` state**: `virtax_host.ko` has no getter ioctl for the active `keep` ceiling, so `awayctl watch` tracks its own `keep` state in memory and `--restore-on-exit` restores the ceiling from `/etc/virtax/worker.toml` (falling back to `--max-keep` at startup if neither `--initial-keep` nor `worker.toml` specifies `keep`). Do not run manual `awayctl keep` updates concurrently with `awayctl watch`, and restart `watch` if `virtax-worker` restarts.
 - **Root required**: `/dev/virtax-control` is owned by `root:root` (`0600`).
 - **Writeback lock contention**: Under heavy concurrent page faults or active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (`572-3720 us` during active writeback in Proof 1) compared to `7-95 us` uncontended in [results/proof.json](results/proof.json).
 - **Room-floor guard under near-zero swap room**: Critical low-room guards (`room < min_room / 2`) are verified by offline unit tests rather than intentionally exhausting the host's 4 GiB swap file.
