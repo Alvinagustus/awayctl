@@ -4,9 +4,9 @@
 
 A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control`: the kernel atomically updates `keep` and kicks eviction in **95 us** (median **572 us** across all three Proof 1 calls), moving 1.00 GiB to SSD while every microVM stays running on the exact same VMM PID.
 
-![Live terminal output of awayctl keep 256MiB and awayctl top on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
+![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
-<sub>Verbatim CLI output rendered from [results/proof.json](results/proof.json) on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 95 us with zero VM restarts (including the full <code>cluster.toml</code> snippet with <code>size</code>), and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>.</sub>
+<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, matching the demo video session): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json).</sub>
 
 **Demo video (2:34):** [Watch on YouTube](https://youtu.be/zVQCIzUI_Sw)
 
@@ -68,7 +68,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 │   └── awayctl/              # CLI, held.json CoW attribution, drain audit, watch loop
 ├── bench/
 │   └── prove.sh              # Automated 3-proof live test harness
-├── docs/assets/              # Terminal captures rendered from results/proof.json
+├── docs/assets/              # Rendered human-mode CLI captures from the live demo session
 └── results/
     └── proof.json            # Full raw JSON output from bench/prove.sh on Virtax 0.1.21
 ```
@@ -142,9 +142,9 @@ Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virta
 
 Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`. The full raw output is committed in [results/proof.json](results/proof.json).
 
-![Live terminal trace of awayctl watch hysteresis loop on Virtax 0.1.21](docs/assets/terminal-watch.png)
+![Human-mode CLI output of awayctl watch hysteresis and live eviction captured on Virtax 0.1.21](docs/assets/terminal-watch.png)
 
-<sub>Verbatim <code>awayctl watch</code> transition lines from Proof 3 in [results/proof.json](results/proof.json): <code>INIT</code> (7 us), <code>COOLDOWN</code>, <code>RELAX</code> (7 us), 6x <code>TIGHTEN</code> (7-8 us under <code>psi_some_avg10</code> up to 19.00, dropping <code>in_memory</code> from 268.53 MiB to 112.45 MiB and evicting 156.15 MiB to SSD), <code>HOLD</code> at 128 MiB, and <code>RESTORE</code> (8 us back to 4.00 GiB on <code>SIGINT</code>/<code>SIGTERM</code>).</sub>
+<sub>Rendered from verbatim human-mode stdout of <code>awayctl watch --restore-on-exit</code> captured live on <code>full-fern</code> (matching the demo video session): <code>INIT</code> (9 us), <code>RELAX</code> (9 us), 6x <code>TIGHTEN</code> (7-15 us) driving live eviction from <code>in_mem=187.10 MiB</code> to <code>113.23 MiB</code> (<code>away=2.42 -> 2.49 GiB</code>), <code>HOLD</code> at 128 MiB, and <code>RESTORE</code> (8 us back to 4.00 GiB). The table below reports the separate automated <code>bench/prove.sh --json</code> run in [results/proof.json](results/proof.json).</sub>
 
 | Proof | Result | Measured on live Virtax `0.1.21` ([results/proof.json](results/proof.json)) |
 | :--- | :--- | :--- |
