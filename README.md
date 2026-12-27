@@ -87,7 +87,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 ```text
 .
 ├── Cargo.toml
-├── .github/workflows/ci.yml              # fmt, clippy, unit tests, release build, patch-verify on v0.1.21
+├── .github/workflows/ci.yml              # check, patch-verify (v0.1.21), and kernel-live (ubuntu-26.04 insmod + 7 tests)
 ├── crates/
 │   ├── awayctl-sys/                      # ABI 2 ioctl client, layout assertions, MockControl
 │   └── awayctl/                          # CLI, held.json CoW attribution, priority/pin, drain audit, watch loop
@@ -170,7 +170,7 @@ Test coverage across the workspace and kernel patch:
 - **69 Rust workspace tests** (`46` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, and `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`.
 - **24 kernel module lib tests** (`worker/kernel` `cargo test --lib`) verifying ELF ioctl signatures and struct sizes.
 - **7 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`, raw log in [results/kernel_tests.log](results/kernel_tests.log)) run as root against the loaded patched module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, `region_priority_invalid_args_rejected`, and `bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling` (`56.94 pages/pass`).
-- **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`) and `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.21`, runs `git apply --check` + `git apply` + `git diff --check`, and validates `results/proof_ab_kernel.json` assertions).
+- **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`), `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.21`, runs `git apply --check` + `git apply` + `git diff --check`, and validates `results/proof_ab_kernel.json` assertions), and `kernel-live` (on `ubuntu-26.04`: builds patched `virtax_host.ko` with `zig 0.17.1`, runs the 24 module ELF tests, loads the module via `sudo insmod`, executes all 7 live kernel integration tests plus live `awayctl status`/`audit --drain-check`, and verifies `dmesg` is clean).
 
 ## Commands
 
