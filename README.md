@@ -8,7 +8,7 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 <sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, matching the demo video session): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json) and [results/proof_ab_kernel.json](results/proof_ab_kernel.json).</sub>
 
-**Demo video (2:38):** [Watch on YouTube](https://youtu.be/Ae5sB6dlCUs)
+**Demo video (2:43):** [Watch on YouTube](https://youtu.be/9EreEbWb7mw)
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
 
