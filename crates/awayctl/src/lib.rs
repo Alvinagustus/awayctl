@@ -11,10 +11,12 @@ pub mod watch;
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use awayctl_sys::VirtaxControl;
+use awayctl_sys::{AwayStats, RegionPriority, SysError, VirtaxControl};
 
+use crate::cli::PriorityArg;
 use crate::config::{load_worker_config, WorkerPutAwayConfig};
-use crate::output::KeepOutput;
+use crate::metadata::HeldMetadata;
+use crate::output::{KeepOutput, PriorityOutput};
 
 /// Resolve the active backing file path from `--backing-file` or `worker.toml`.
 /// Refuses an empty path unless `allow_disable` is true.
@@ -74,12 +76,87 @@ fn finish_resolve(
     Ok((cfg.file.clone(), worker_cfg, warnings))
 }
 
+pub use crate::output::KeepSource;
+
+/// Resolve live kernel keep ceiling from `AWAY_STATS(18)` when available,
+/// falling back cleanly to `worker.toml` on stock ABI v2 kernels.
+pub fn resolve_live_keep(
+    control: &dyn VirtaxControl,
+    worker_keep_bytes: Option<u64>,
+) -> Result<(Option<u64>, KeepSource, Option<AwayStats>)> {
+    match control.away_stats() {
+        Ok(stats) => Ok((stats.keep_bytes, KeepSource::Kernel, Some(stats))),
+        Err(SysError::Unsupported { .. }) => {
+            let source = if worker_keep_bytes.is_some() {
+                KeepSource::Config
+            } else {
+                KeepSource::None
+            };
+            Ok((worker_keep_bytes, source, None))
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Resolve a priority target that may be either a kernel region name (`region-N`)
+/// or a Virtax machine ID (`mch_*`) mapped via `held.json`.
+/// Returns `(region_name, resolved_from_machine_id)`.
+pub fn resolve_priority_target(
+    target: &str,
+    meta: &HeldMetadata,
+) -> Result<(String, Option<String>)> {
+    if let Some(machine_meta) = meta.machines.get(target) {
+        let regions: Vec<&str> = machine_meta
+            .regions
+            .iter()
+            .map(|r| r.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        return match regions.as_slice() {
+            [] => bail!("machine '{target}' has no memory regions recorded in held.json"),
+            [single] => Ok(((*single).to_string(), Some(target.to_string()))),
+            many => bail!(
+                "machine '{target}' maps to multiple memory regions ({}); pass an explicit region name",
+                many.join(", ")
+            ),
+        };
+    }
+    if target.starts_with("mch_") {
+        bail!("machine '{target}' not found in held.json; pass an explicit kernel region name");
+    }
+    Ok((target.to_string(), None))
+}
+
+/// Set or query a region's eviction priority tier via `REGION_PRIORITY(17)`.
+pub fn execute_priority(
+    control: &dyn VirtaxControl,
+    region: &str,
+    tier: PriorityArg,
+) -> Result<PriorityOutput> {
+    let target = match tier {
+        PriorityArg::Bulk => Some(RegionPriority::Bulk),
+        PriorityArg::Normal => Some(RegionPriority::Normal),
+        PriorityArg::High => Some(RegionPriority::High),
+        PriorityArg::Pinned => Some(RegionPriority::Pinned),
+        PriorityArg::Query => None,
+    };
+    match control.region_priority(region, target) {
+        Ok(res) => Ok(res.into()),
+        Err(SysError::Unsupported { .. }) => {
+            bail!("kernel module does not support REGION_PRIORITY(17) (-ENOTTY); load patched virtax_host.ko with tiered eviction enabled")
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// Execute an atomic `PUT_AWAY(11)` keep update against `VirtaxControl`.
+#[allow(clippy::too_many_arguments)]
 pub fn execute_keep(
     control: &dyn VirtaxControl,
     backing_file: &str,
     requested_keep_bytes: Option<u64>,
     previous_keep_bytes: Option<u64>,
+    previous_keep_source: KeepSource,
     backing_size_bytes: Option<u64>,
     disabled: bool,
     allow_zero: bool,
@@ -106,6 +183,7 @@ pub fn execute_keep(
         file: backing_file.to_string(),
         disabled,
         previous_keep_bytes,
+        previous_keep_source,
         backing_size_bytes,
         requested_keep_bytes: keep_arg,
         keeping_bytes: res.keeping_bytes,
@@ -174,12 +252,14 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(256 * 1024 * 1024),
             Some(4 * 1024 * 1024 * 1024),
+            KeepSource::Kernel,
             Some(4 * 1024 * 1024 * 1024),
             false,
             false,
         )
         .unwrap();
         assert_eq!(out.keeping_bytes, Some(256 * 1024 * 1024));
+        assert_eq!(out.previous_keep_source, KeepSource::Kernel);
         assert_eq!(out.backing_size_bytes, Some(4 * 1024 * 1024 * 1024));
         assert_eq!(out.latency_us, 42);
         assert!(out.ephemeral);
@@ -196,6 +276,7 @@ mod tests {
             "",
             Some(256 * 1024 * 1024),
             Some(256 * 1024 * 1024),
+            KeepSource::Config,
             Some(4 * 1024 * 1024 * 1024),
             true,
             false,
@@ -213,14 +294,23 @@ mod tests {
     #[test]
     fn execute_keep_rejects_empty_path_unless_disabled() {
         let mock = MockControl::default();
-        assert!(
-            execute_keep(&mock, "", Some(256 * 1024 * 1024), None, None, false, false).is_err()
-        );
+        assert!(execute_keep(
+            &mock,
+            "",
+            Some(256 * 1024 * 1024),
+            None,
+            KeepSource::None,
+            None,
+            false,
+            false
+        )
+        .is_err());
         assert!(execute_keep(
             &mock,
             "/var/lib/virtax/away/memory",
             None,
             None,
+            KeepSource::None,
             None,
             true,
             false
@@ -231,6 +321,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(awayctl_sys::NO_LIMIT),
             None,
+            KeepSource::None,
             None,
             false,
             false,
@@ -241,6 +332,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(0),
             None,
+            KeepSource::None,
             None,
             false,
             false,
@@ -251,6 +343,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(2048),
             None,
+            KeepSource::None,
             None,
             false,
             false,
@@ -263,6 +356,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(0),
             None,
+            KeepSource::None,
             None,
             false,
             true,
@@ -270,7 +364,7 @@ mod tests {
         .unwrap();
         assert_eq!(zero_ok.keeping_bytes, Some(0));
 
-        let dis = execute_keep(&mock, "", None, None, None, true, false).unwrap();
+        let dis = execute_keep(&mock, "", None, None, KeepSource::None, None, true, false).unwrap();
         assert!(dis.disabled);
         assert_eq!(dis.keeping_bytes, None);
         assert_eq!(
@@ -283,6 +377,182 @@ mod tests {
     }
 
     #[test]
+    fn resolve_live_keep_prefers_kernel_and_falls_back_to_config() {
+        let stock = MockControl::default();
+        let (k, src, stats) = resolve_live_keep(&stock, Some(512 * 1024 * 1024)).unwrap();
+        assert_eq!(k, Some(512 * 1024 * 1024));
+        assert_eq!(src, KeepSource::Config);
+        assert!(stats.is_none());
+
+        let (k_none, src_none, _) = resolve_live_keep(&stock, None).unwrap();
+        assert_eq!(k_none, None);
+        assert_eq!(src_none, KeepSource::None);
+
+        let patched = MockControl {
+            away_stats: Some(AwayStats {
+                keep_bytes: Some(256 * 1024 * 1024),
+                features: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (k_kern, src_kern, stats_kern) =
+            resolve_live_keep(&patched, Some(512 * 1024 * 1024)).unwrap();
+        assert_eq!(k_kern, Some(256 * 1024 * 1024));
+        assert_eq!(src_kern, KeepSource::Kernel);
+        assert_eq!(stats_kern.unwrap().features, 3);
+    }
+
+    #[test]
+    fn execute_priority_and_cli_parse_priority_and_pin() {
+        use crate::cli::{Cli, Command};
+        use clap::Parser;
+
+        let parsed_prio = Cli::try_parse_from(["awayctl", "priority", "r-a", "bulk"]).unwrap();
+        assert!(matches!(parsed_prio.command, Command::Priority(_)));
+        let parsed_query = Cli::try_parse_from(["awayctl", "priority", "r-a", "query"]).unwrap();
+        assert!(matches!(parsed_query.command, Command::Priority(_)));
+        let parsed_pin = Cli::try_parse_from(["awayctl", "pin", "r-a", "--json"]).unwrap();
+        assert!(matches!(parsed_pin.command, Command::Pin(_)));
+        assert!(Cli::try_parse_from(["awayctl", "priority", "r-a", "invalid"]).is_err());
+
+        let mock = MockControl::default();
+        mock.region_priorities
+            .borrow_mut()
+            .insert("r-a".into(), RegionPriority::Normal);
+        let pinned = execute_priority(&mock, "r-a", PriorityArg::Pinned).unwrap();
+        assert_eq!(pinned.previous, RegionPriority::Normal);
+        assert_eq!(pinned.priority, RegionPriority::Pinned);
+        assert!(!pinned.queried);
+
+        let queried = execute_priority(&mock, "r-a", PriorityArg::Query).unwrap();
+        assert_eq!(queried.priority, RegionPriority::Pinned);
+        assert!(queried.queried);
+
+        let mut stock = MockControl {
+            priority_unsupported: true,
+            ..Default::default()
+        };
+        let err = execute_priority(&stock, "r-a", PriorityArg::Bulk).unwrap_err();
+        assert!(err.to_string().contains("REGION_PRIORITY(17)"));
+        stock.priority_unsupported = false;
+        assert!(execute_priority(&stock, "r-a", PriorityArg::Query).is_err());
+    }
+
+    #[test]
+    fn status_and_keep_json_preserve_v2_fields_and_add_sources() {
+        use crate::output::{format_watch_line, StatusOutput};
+        use crate::watch::{WatchAction, WatchDecision};
+
+        let status = StatusOutput {
+            abi_version: 2,
+            held: HostHeld {
+                in_memory: 4096,
+                put_away: 0,
+                room: 8192,
+                layers: 1,
+                regions: 1,
+            },
+            keep_source: KeepSource::Config,
+            away_stats: None,
+            worker_put_away: None,
+            psi: None,
+            warnings: Vec::new(),
+        };
+        let sjson: serde_json::Value = serde_json::to_value(&status).unwrap();
+        assert_eq!(sjson["abi_version"], 2);
+        assert_eq!(sjson["keep_source"], "config");
+        assert!(sjson["away_stats"].is_null());
+        assert_eq!(sjson["held"]["in_memory"], 4096);
+
+        let keep = KeepOutput {
+            file: "/away/mem".into(),
+            disabled: false,
+            previous_keep_bytes: Some(8192),
+            previous_keep_source: KeepSource::Kernel,
+            backing_size_bytes: None,
+            requested_keep_bytes: Some(4096),
+            keeping_bytes: Some(4096),
+            room_bytes: 16384,
+            latency_us: 15,
+            ephemeral: true,
+        };
+        let kjson: serde_json::Value = serde_json::to_value(&keep).unwrap();
+        assert_eq!(kjson["previous_keep_source"], "kernel");
+        assert_eq!(kjson["keeping_bytes"], 4096);
+
+        let line = format_watch_line(&WatchDecision {
+            timestamp_ms: 0,
+            psi_metric: crate::cli::PsiMetric::Full,
+            psi_value: 12.0,
+            psi_full_avg10: 12.0,
+            psi_full_total_us: 0,
+            psi_some_avg10: 12.0,
+            pages_brought_in_per_sec: Some(612.3),
+            in_memory_bytes: 4096,
+            put_away_bytes: 4096,
+            room_bytes: 8192,
+            old_keep_bytes: 4096,
+            new_keep_bytes: 8192,
+            action: WatchAction::RelaxThrashGuard,
+            reason: "thrash".into(),
+            applied: true,
+            dry_run: false,
+            ioctl_us: Some(21),
+        });
+        assert!(line.contains("[RELAX_THRASH_GUARD]"));
+        assert!(line.contains("thrash=612.3pg/s"));
+    }
+
+    #[test]
+    fn priority_output_serializes_set_and_query() {
+        for (tier, text) in [
+            (RegionPriority::Bulk, "bulk"),
+            (RegionPriority::Normal, "normal"),
+            (RegionPriority::High, "high"),
+            (RegionPriority::Pinned, "pinned"),
+        ] {
+            let encoded = serde_json::to_string(&tier).unwrap();
+            assert_eq!(encoded, format!("\"{text}\""));
+            let decoded: RegionPriority = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, tier);
+        }
+        let out = PriorityOutput {
+            region: "r-a".into(),
+            priority: RegionPriority::Pinned,
+            previous: RegionPriority::Normal,
+            queried: false,
+        };
+        let json: serde_json::Value = serde_json::to_value(&out).unwrap();
+        assert_eq!(json["region"], "r-a");
+        assert_eq!(json["priority"], "pinned");
+        assert_eq!(json["previous"], "normal");
+        assert_eq!(json["queried"], false);
+    }
+
+    #[test]
+    fn watch_cli_parses_thrash_high() {
+        use crate::cli::{Cli, Command};
+        use clap::Parser;
+
+        let parsed = Cli::try_parse_from([
+            "awayctl",
+            "watch",
+            "--min-keep",
+            "128MiB",
+            "--max-keep",
+            "1GiB",
+            "--thrash-high",
+            "500.5",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::Watch(args) => assert_eq!(args.thrash_high, Some(500.5)),
+            other => panic!("expected Watch, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn keep_disable_conflicts_with_size_and_backing_file() {
         use crate::cli::Cli;
         use clap::Parser;
@@ -292,5 +562,49 @@ mod tests {
         assert!(
             Cli::try_parse_from(["awayctl", "keep", "--disable", "--backing-file", "/x"]).is_err()
         );
+    }
+
+    #[test]
+    fn keep_source_serializes_expected_strings() {
+        assert_eq!(
+            serde_json::to_string(&KeepSource::Kernel).unwrap(),
+            "\"kernel\""
+        );
+        assert_eq!(
+            serde_json::to_string(&KeepSource::Config).unwrap(),
+            "\"config\""
+        );
+        assert_eq!(
+            serde_json::to_string(&KeepSource::None).unwrap(),
+            "\"none\""
+        );
+    }
+
+    #[test]
+    fn resolve_priority_target_handles_region_and_machine_id() {
+        use crate::metadata::parse_held_json;
+
+        let meta = parse_held_json(
+            r#"{
+                "mch_one": { "regions": [{ "name": "region-1" }] },
+                "mch_multi": { "regions": [{ "name": "region-2" }, { "name": "region-3" }] },
+                "mch_empty": { "regions": [] }
+            }"#,
+            "held.json",
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_priority_target("region-9", &meta).unwrap(),
+            ("region-9".to_string(), None)
+        );
+        assert_eq!(
+            resolve_priority_target("mch_one", &meta).unwrap(),
+            ("region-1".to_string(), Some("mch_one".to_string()))
+        );
+        assert!(resolve_priority_target("mch_missing", &meta).is_err());
+        assert!(resolve_priority_target("mch_empty", &meta).is_err());
+        let err_multi = resolve_priority_target("mch_multi", &meta).unwrap_err();
+        assert!(err_multi.to_string().contains("region-2, region-3"));
     }
 }

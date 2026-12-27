@@ -25,3 +25,28 @@ jobs:
         run: cargo test --workspace
       - name: Build release binary
         run: cargo build --release
+
+  patch-verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shallow clone virtax v0.1.21 and verify patch applies cleanly
+        run: |
+          git clone --depth 1 --branch v0.1.21 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.21
+          git -C /tmp/virtax-v0.1.21 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.21 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.21 diff --check
+      - name: Validate A/B noisy-neighbor proof artifact
+        run: |
+          python3 - <<'PY'
+          import json
+          with open("results/proof_ab_kernel.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          assert data.get("all_assertions_passed") is True, f"assertions failed: {data.get('assertions')}"
+          assert data.get("dmesg_clean") is True, "dmesg_clean must be true"
+          assert data["patched"]["vm_a"]["away_bytes_peak_pressure"] == 0, "patched VM-A away_bytes must be 0"
+          assert data["patched"]["away_stats_delta"]["evict_skips_pinned"] > 0, "evict_skips_pinned delta must be > 0"
+          print("proof_ab_kernel.json validation passed")
+          PY

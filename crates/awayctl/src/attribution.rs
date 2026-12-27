@@ -16,6 +16,7 @@ pub struct RegionAttribution {
     pub size_bytes: u64,
     pub held_bytes: u64,
     pub away_bytes: u64,
+    pub priority: Option<String>,
     pub taken: bool,
     pub mapped: bool,
     pub unique_bytes: u64,
@@ -164,10 +165,30 @@ pub fn build_attribution(
     let mut regions: Vec<RegionAttribution> = Vec::with_capacity(region_stacks.len());
     let mut sum_region_held_bytes = 0u64;
     let mut sum_region_away_bytes = 0u64;
+    let mut priority_supported = true;
 
     for (entry, machine_id, mapped_in_metadata, stack) in region_stacks {
         sum_region_held_bytes = sum_region_held_bytes.saturating_add(entry.held_bytes);
         sum_region_away_bytes = sum_region_away_bytes.saturating_add(entry.away_bytes);
+
+        let priority = if priority_supported {
+            match control.region_priority(&entry.region, None) {
+                Ok(res) => Some(res.priority.to_string()),
+                Err(SysError::Unsupported { .. }) => {
+                    priority_supported = false;
+                    None
+                }
+                Err(err) => {
+                    warnings.push(format!(
+                        "unable to query REGION_PRIORITY(17) for '{}': {err}",
+                        entry.region
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         let mut unique_bytes = 0u64;
         let mut shared_cow_bytes = 0u64;
@@ -195,6 +216,7 @@ pub fn build_attribution(
             size_bytes: entry.size_bytes,
             held_bytes: entry.held_bytes,
             away_bytes: entry.away_bytes,
+            priority,
             taken: entry.taken,
             mapped: entry.mapped,
             unique_bytes,
@@ -487,6 +509,18 @@ mod tests {
             ) -> Result<awayctl_sys::PutAwayResult, SysError> {
                 unreachable!()
             }
+            fn region_priority(
+                &self,
+                _region: &str,
+                _priority: Option<awayctl_sys::RegionPriority>,
+            ) -> Result<awayctl_sys::PriorityResult, SysError> {
+                Err(SysError::Unsupported {
+                    op: "REGION_PRIORITY",
+                })
+            }
+            fn away_stats(&self) -> Result<awayctl_sys::AwayStats, SysError> {
+                Err(SysError::Unsupported { op: "AWAY_STATS" })
+            }
         }
 
         let report =
@@ -496,5 +530,148 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("lay-gone") && w.contains("-ENOENT")));
+    }
+
+    #[test]
+    fn queries_region_priority_and_stops_on_unsupported() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingUnsupportedControl {
+            prio_calls: AtomicUsize,
+        }
+        impl VirtaxControl for CountingUnsupportedControl {
+            fn held(&self) -> Result<HostHeld, SysError> {
+                Ok(HostHeld {
+                    in_memory: 8192,
+                    put_away: 0,
+                    room: 4096,
+                    layers: 2,
+                    regions: 2,
+                })
+            }
+            fn regions(&self) -> Result<RegionsSnapshot, SysError> {
+                Ok(RegionsSnapshot {
+                    entries: vec![
+                        ListedRegion {
+                            region: "reg-1".into(),
+                            own: "lay-1".into(),
+                            memory: "mem-1".into(),
+                            size_bytes: 4096,
+                            held_bytes: 4096,
+                            away_bytes: 0,
+                            taken: true,
+                            mapped: true,
+                        },
+                        ListedRegion {
+                            region: "reg-2".into(),
+                            own: "lay-2".into(),
+                            memory: "mem-2".into(),
+                            size_bytes: 4096,
+                            held_bytes: 4096,
+                            away_bytes: 0,
+                            taken: true,
+                            mapped: true,
+                        },
+                    ],
+                    kernel_total: 2,
+                    duplicates_dropped: 0,
+                })
+            }
+            fn holds(&self, layer: &str) -> Result<awayctl_sys::LayerHolds, SysError> {
+                Ok(awayctl_sys::LayerHolds {
+                    layer: layer.into(),
+                    runs: Vec::new(),
+                    total_bytes: 4096,
+                })
+            }
+            fn put_away(
+                &self,
+                _backing_file: &str,
+                _keep_bytes: Option<u64>,
+            ) -> Result<awayctl_sys::PutAwayResult, SysError> {
+                unreachable!()
+            }
+            fn region_priority(
+                &self,
+                _region: &str,
+                _priority: Option<awayctl_sys::RegionPriority>,
+            ) -> Result<awayctl_sys::PriorityResult, SysError> {
+                self.prio_calls.fetch_add(1, Ordering::SeqCst);
+                Err(SysError::Unsupported {
+                    op: "REGION_PRIORITY",
+                })
+            }
+            fn away_stats(&self) -> Result<awayctl_sys::AwayStats, SysError> {
+                Err(SysError::Unsupported { op: "AWAY_STATS" })
+            }
+        }
+
+        let stock = CountingUnsupportedControl {
+            prio_calls: AtomicUsize::new(0),
+        };
+        let stock_report = build_attribution(&stock, &HeldMetadata::default(), Vec::new()).unwrap();
+        assert_eq!(stock.prio_calls.load(Ordering::SeqCst), 1);
+        assert!(stock_report.regions.iter().all(|r| r.priority.is_none()));
+        assert!(stock_report.warnings.is_empty());
+
+        let patched = MockControl {
+            held: HostHeld {
+                in_memory: 8192,
+                put_away: 0,
+                room: 4096,
+                layers: 2,
+                regions: 2,
+            },
+            regions: vec![
+                ListedRegion {
+                    region: "reg-pin".into(),
+                    own: "lay-p".into(),
+                    memory: "mem-p".into(),
+                    size_bytes: 4096,
+                    held_bytes: 4096,
+                    away_bytes: 0,
+                    taken: true,
+                    mapped: true,
+                },
+                ListedRegion {
+                    region: "reg-bulk".into(),
+                    own: "lay-b".into(),
+                    memory: "mem-b".into(),
+                    size_bytes: 4096,
+                    held_bytes: 4096,
+                    away_bytes: 0,
+                    taken: true,
+                    mapped: true,
+                },
+            ],
+            ..Default::default()
+        };
+        patched
+            .region_priorities
+            .borrow_mut()
+            .insert("reg-pin".into(), awayctl_sys::RegionPriority::Pinned);
+        patched
+            .region_priorities
+            .borrow_mut()
+            .insert("reg-bulk".into(), awayctl_sys::RegionPriority::Bulk);
+
+        let patched_report =
+            build_attribution(&patched, &HeldMetadata::default(), Vec::new()).unwrap();
+        let prio_pin = patched_report
+            .regions
+            .iter()
+            .find(|r| r.region == "reg-pin")
+            .unwrap()
+            .priority
+            .as_deref();
+        let prio_bulk = patched_report
+            .regions
+            .iter()
+            .find(|r| r.region == "reg-bulk")
+            .unwrap()
+            .priority
+            .as_deref();
+        assert_eq!(prio_pin, Some("pinned"));
+        assert_eq!(prio_bulk, Some("bulk"));
     }
 }

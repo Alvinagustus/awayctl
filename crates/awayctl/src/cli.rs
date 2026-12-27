@@ -30,6 +30,10 @@ pub enum Command {
     Audit(AuditArgs),
     /// Atomically update live put_away keep ceiling with zero worker drain
     Keep(KeepArgs),
+    /// Set or query a region's live eviction priority (requires patched virtax_host.ko)
+    Priority(PriorityArgs),
+    /// Pin a region against eviction (alias for `priority <region> pinned`)
+    Pin(PinArgs),
     /// Closed-loop PSI + swap-room hysteresis controller for adaptive keep tuning
     Watch(WatchArgs),
 }
@@ -115,6 +119,44 @@ pub struct KeepArgs {
     pub json: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriorityArg {
+    Bulk,
+    Normal,
+    High,
+    Pinned,
+    Query,
+}
+
+#[derive(Debug, Args)]
+pub struct PriorityArgs {
+    /// Kernel region name (e.g., region-1) or Virtax machine ID (mch_*)
+    pub region: String,
+
+    /// Target eviction tier (bulk, normal, high, pinned) or query
+    #[arg(value_enum)]
+    pub tier: PriorityArg,
+
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PinArgs {
+    /// Kernel region name (e.g., region-1) or Virtax machine ID (mch_*)
+    pub region: String,
+
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PsiMetric {
@@ -131,7 +173,7 @@ pub struct WatchArgs {
     #[arg(long)]
     pub max_keep: String,
 
-    /// Starting keep ceiling (defaults to worker.toml keep, clamped to [min-keep, max-keep])
+    /// Starting keep ceiling (defaults to live kernel keep via AWAY_STATS(18) or worker.toml fallback, clamped to [min-keep, max-keep])
     #[arg(long)]
     pub initial_keep: Option<String>,
 
@@ -147,6 +189,10 @@ pub struct WatchArgs {
     /// PSI metric to evaluate against --psi-high and --psi-low (default: full)
     #[arg(long, value_enum, default_value_t = PsiMetric::Full)]
     pub psi_metric: PsiMetric,
+
+    /// Relax keep upward when kernel pages_brought_in/s reaches this threshold (requires patched virtax_host.ko)
+    #[arg(long)]
+    pub thrash_high: Option<f64>,
 
     #[arg(long, default_value = "256MiB")]
     pub min_room: String,
@@ -168,7 +214,7 @@ pub struct WatchArgs {
     #[arg(long)]
     pub log_file: Option<PathBuf>,
 
-    /// Restore worker.toml keep ceiling when watch exits on SIGINT/SIGTERM
+    /// Restore initial live kernel keep (via AWAY_STATS(18)) or worker.toml keep ceiling when watch exits on SIGINT/SIGTERM
     #[arg(long)]
     pub restore_on_exit: bool,
 

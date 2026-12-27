@@ -237,6 +237,34 @@ pub fn run_audit(
         }
     }
 
+    match control.away_stats() {
+        Ok(stats) => {
+            if let Some(keep_bytes) = stats.keep_bytes {
+                if stats.pinned_regions > 0 && stats.in_memory_bytes > keep_bytes {
+                    findings.push(AuditFinding {
+                        kind: "pinned_exceeds_keep".to_string(),
+                        severity: AuditSeverity::Warning,
+                        region: None,
+                        machine_id: None,
+                        own_layer: None,
+                        held_bytes: Some(stats.in_memory_bytes),
+                        away_bytes: Some(stats.put_away_bytes),
+                        layer_depth: None,
+                        in_held_json: None,
+                        message: format!(
+                            "pinned_exceeds_keep: host in_memory ({} B) exceeds keep ceiling ({} B) with {} pinned region(s) active (soft ceiling may be engaged; no deadlock)",
+                            stats.in_memory_bytes, keep_bytes, stats.pinned_regions
+                        ),
+                    });
+                }
+            }
+        }
+        Err(SysError::Unsupported { .. }) => {}
+        Err(err) => {
+            warnings.push(format!("AWAY_STATS(18) unavailable during audit: {err}"));
+        }
+    }
+
     let blocker_count = findings
         .iter()
         .filter(|f| f.severity == AuditSeverity::Blocker)
@@ -448,5 +476,40 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.kind == "orphan_layers" && f.severity == AuditSeverity::Blocker));
+    }
+
+    #[test]
+    fn flags_pinned_exceeds_keep_as_non_fatal_warning() {
+        let mock = MockControl {
+            held: HostHeld {
+                in_memory: 512 * 1024 * 1024,
+                put_away: 0,
+                room: 1024 * 1024 * 1024,
+                layers: 0,
+                regions: 0,
+            },
+            away_stats: Some(awayctl_sys::AwayStats {
+                keep_bytes: Some(256 * 1024 * 1024),
+                in_memory_bytes: 512 * 1024 * 1024,
+                pinned_regions: 1,
+                features: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let report = run_audit(
+            &mock,
+            &HeldMetadata::default(),
+            DEFAULT_WARN_LAYERS,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(report.drain_ready);
+        assert_eq!(report.blocker_count, 0);
+        assert_eq!(report.warning_count, 1);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.kind == "pinned_exceeds_keep" && f.severity == AuditSeverity::Warning));
     }
 }

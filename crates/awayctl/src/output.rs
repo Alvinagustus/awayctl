@@ -1,4 +1,4 @@
-use awayctl_sys::HostHeld;
+use awayctl_sys::{AwayStats, HostHeld, PriorityResult, RegionPriority};
 use serde::Serialize;
 
 use crate::attribution::{AttributionReport, Reconciliation};
@@ -8,10 +8,30 @@ use crate::config::WorkerPutAwayConfig;
 use crate::psi::MemoryPsi;
 use crate::watch::{WatchAction, WatchDecision};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepSource {
+    Kernel,
+    Config,
+    None,
+}
+
+impl KeepSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Kernel => "kernel",
+            Self::Config => "config",
+            Self::None => "none",
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct StatusOutput {
     pub abi_version: u32,
     pub held: HostHeld,
+    pub keep_source: KeepSource,
+    pub away_stats: Option<AwayStats>,
     pub worker_put_away: Option<WorkerPutAwayConfig>,
     pub psi: Option<MemoryPsi>,
     pub warnings: Vec<String>,
@@ -22,6 +42,7 @@ pub struct KeepOutput {
     pub file: String,
     pub disabled: bool,
     pub previous_keep_bytes: Option<u64>,
+    pub previous_keep_source: KeepSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backing_size_bytes: Option<u64>,
     pub requested_keep_bytes: Option<u64>,
@@ -29,6 +50,25 @@ pub struct KeepOutput {
     pub room_bytes: u64,
     pub latency_us: u64,
     pub ephemeral: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PriorityOutput {
+    pub region: String,
+    pub priority: RegionPriority,
+    pub previous: RegionPriority,
+    pub queried: bool,
+}
+
+impl From<PriorityResult> for PriorityOutput {
+    fn from(res: PriorityResult) -> Self {
+        Self {
+            region: res.region,
+            priority: res.priority,
+            previous: res.previous,
+            queried: res.queried,
+        }
+    }
 }
 
 pub fn print_json<T: Serialize>(value: &T) -> anyhow::Result<()> {
@@ -43,6 +83,32 @@ pub fn print_status_human(status: &StatusOutput) {
     println!("  room      : {}", format_bytes(status.held.room));
     println!("  layers    : {}", status.held.layers);
     println!("  regions   : {}", status.held.regions);
+    println!("  keep src  : {}", status.keep_source.as_str());
+
+    if let Some(stats) = &status.away_stats {
+        println!(
+            "Kernel Away Telemetry (features=0x{:x}, keep={}):",
+            stats.features,
+            format_optional_keep(stats.keep_bytes)
+        );
+        println!(
+            "  pages     : evicted={} brought_in={} bring_faults={}",
+            stats.pages_evicted, stats.pages_brought_in, stats.bring_faults
+        );
+        println!(
+            "  tiers     : bulk_evicts={} normal_evicts={} high_evicts={} skips_pinned={}",
+            stats.evict_passes_bulk,
+            stats.evict_passes_normal,
+            stats.evict_passes_high,
+            stats.evict_skips_pinned
+        );
+        println!(
+            "  regions   : pinned={} bulk={}",
+            stats.pinned_regions, stats.bulk_regions
+        );
+    } else {
+        println!("Kernel Away Telemetry: unavailable (stock ABI v2 kernel)");
+    }
 
     match &status.worker_put_away {
         Some(cfg) => {
@@ -115,16 +181,17 @@ pub fn print_top_human(report: &AttributionReport) {
     }
 
     println!(
-        "{:<18} {:<20} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
-        "MACHINE", "REGION", "HELD(RAM)", "AWAY(SWAP)", "SIZE", "UNIQUE", "SHARED", "DEPTH"
+        "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
+        "MACHINE", "REGION", "PRIO", "HELD(RAM)", "AWAY(SWAP)", "SIZE", "UNIQUE", "SHARED", "DEPTH"
     );
-    println!("{}", "-".repeat(106));
+    println!("{}", "-".repeat(113));
 
     for r in &report.regions {
         println!(
-            "{:<18} {:<20} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
+            "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
             truncate(&r.machine_id, 18),
             truncate(&r.region, 20),
+            r.priority.as_deref().unwrap_or("-"),
             format_bytes(r.held_bytes),
             format_bytes(r.away_bytes),
             format_bytes(r.size_bytes),
@@ -232,8 +299,13 @@ pub fn print_keep_human(res: &KeepOutput) {
         println!("  file      : {}", res.file);
     }
     if let Some(prev) = res.previous_keep_bytes {
+        let src = match res.previous_keep_source {
+            KeepSource::Kernel => "live kernel",
+            KeepSource::Config => "worker.toml",
+            KeepSource::None => "unknown",
+        };
         println!(
-            "  cfg keep  : {} ({prev} B) (from worker.toml)",
+            "  prev keep : {} ({prev} B) (from {src})",
             format_bytes(prev)
         );
     }
@@ -264,6 +336,22 @@ pub fn print_keep_human(res: &KeepOutput) {
     }
 }
 
+pub fn print_priority_human(res: &PriorityOutput) {
+    if res.queried {
+        println!(
+            "Region '{}' eviction priority: {} (code {})",
+            res.region,
+            res.priority,
+            res.priority.as_u32()
+        );
+    } else {
+        println!(
+            "Updated region '{}' eviction priority: {} -> {}",
+            res.region, res.previous, res.priority
+        );
+    }
+}
+
 pub fn format_watch_line(d: &WatchDecision) -> String {
     let action = match d.action {
         WatchAction::Init => "INIT",
@@ -271,6 +359,7 @@ pub fn format_watch_line(d: &WatchDecision) -> String {
         WatchAction::Tighten => "TIGHTEN",
         WatchAction::Relax => "RELAX",
         WatchAction::RelaxRoomGuard => "RELAX_ROOM_GUARD",
+        WatchAction::RelaxThrashGuard => "RELAX_THRASH_GUARD",
         WatchAction::RoomFloorGuard => "ROOM_FLOOR_GUARD",
         WatchAction::Cooldown => "COOLDOWN",
         WatchAction::Hold => "HOLD",
@@ -280,12 +369,16 @@ pub fn format_watch_line(d: &WatchDecision) -> String {
         .ioctl_us
         .map(|u| format!(" ioctl={u}us"))
         .unwrap_or_default();
+    let thrash = d
+        .pages_brought_in_per_sec
+        .map(|r| format!(" thrash={r:.1}pg/s"))
+        .unwrap_or_default();
     let psi_tag = match d.psi_metric {
         crate::cli::PsiMetric::Full => format!("psi_full={:.2}", d.psi_full_avg10),
         crate::cli::PsiMetric::Some => format!("psi_some={:.2}", d.psi_some_avg10),
     };
     format!(
-        "[{action}{mode}] {psi_tag} room={} in_mem={} away={} keep={} -> {}{ioctl} ({})",
+        "[{action}{mode}] {psi_tag}{thrash} room={} in_mem={} away={} keep={} -> {}{ioctl} ({})",
         format_bytes(d.room_bytes),
         format_bytes(d.in_memory_bytes),
         format_bytes(d.put_away_bytes),

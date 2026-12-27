@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use awayctl_sys::{HostHeld, VirtaxControl, NO_LIMIT, PAGE_SIZE};
+use awayctl_sys::{HostHeld, SysError, VirtaxControl, NO_LIMIT, PAGE_SIZE};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::PsiMetric;
@@ -21,6 +21,7 @@ pub struct WatchConfig {
     pub psi_high: f64,
     pub psi_low: f64,
     pub psi_metric: PsiMetric,
+    pub thrash_high: Option<f64>,
     pub min_room_bytes: u64,
     pub cooldown: Duration,
     pub interval: Duration,
@@ -87,6 +88,11 @@ impl WatchConfig {
         if self.psi_low < 0.0 || self.psi_high < 0.0 {
             bail!("PSI thresholds must be non-negative");
         }
+        if let Some(thrash) = self.thrash_high {
+            if !thrash.is_finite() || thrash <= 0.0 {
+                bail!("--thrash-high ({thrash}) must be a finite number > 0");
+            }
+        }
         if self.interval.is_zero() {
             bail!("--interval must be greater than 0 seconds");
         }
@@ -102,6 +108,7 @@ pub enum WatchAction {
     Tighten,
     Relax,
     RelaxRoomGuard,
+    RelaxThrashGuard,
     RoomFloorGuard,
     Cooldown,
     Hold,
@@ -109,7 +116,10 @@ pub enum WatchAction {
 
 impl WatchAction {
     pub fn is_write(self) -> bool {
-        matches!(self, Self::Tighten | Self::Relax | Self::RelaxRoomGuard)
+        matches!(
+            self,
+            Self::Tighten | Self::Relax | Self::RelaxRoomGuard | Self::RelaxThrashGuard
+        )
     }
 }
 
@@ -121,6 +131,8 @@ pub struct WatchDecision {
     pub psi_full_avg10: f64,
     pub psi_full_total_us: u64,
     pub psi_some_avg10: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages_brought_in_per_sec: Option<f64>,
     pub in_memory_bytes: u64,
     pub put_away_bytes: u64,
     pub room_bytes: u64,
@@ -131,6 +143,30 @@ pub struct WatchDecision {
     pub applied: bool,
     pub dry_run: bool,
     pub ioctl_us: Option<u64>,
+}
+
+/// Compute pages brought in per second from two monotonic counter readings.
+/// Returns `None` when elapsed time is zero or negative.
+pub fn compute_thrash_rate(
+    prev_pages: u64,
+    prev_at: Instant,
+    curr_pages: u64,
+    curr_at: Instant,
+) -> Option<f64> {
+    let dt = curr_at.checked_duration_since(prev_at)?;
+    let secs = dt.as_secs_f64();
+    if !secs.is_finite() || secs <= 0.0 {
+        return None;
+    }
+    let delta = curr_pages.saturating_sub(prev_pages) as f64;
+    Some(delta / secs)
+}
+
+/// Sync `current_keep` with a live bounded kernel `keep_bytes` value when present.
+pub fn sync_live_keep(current_keep: u64, live_keep_bytes: Option<u64>) -> u64 {
+    live_keep_bytes
+        .filter(|&k| k != NO_LIMIT)
+        .unwrap_or(current_keep)
 }
 
 /// Resolve the starting `keep` ceiling for `watch`, aligning down to `PAGE_SIZE`
@@ -179,6 +215,7 @@ impl WatchController {
         psi: &MemoryPsi,
         held: &HostHeld,
         current_keep_bytes: u64,
+        thrash_rate_pages_per_sec: Option<f64>,
     ) -> WatchDecision {
         let (psi_label, psi_val) = match self.cfg.psi_metric {
             PsiMetric::Full => ("psi_full_avg10", psi.full.avg10),
@@ -186,6 +223,11 @@ impl WatchController {
         };
         let critical_room = self.cfg.min_room_bytes / 2;
         let cooldown_ready = self.cooldown_elapsed(now);
+        let thrashing = self
+            .cfg
+            .thrash_high
+            .zip(thrash_rate_pages_per_sec)
+            .filter(|(limit, rate)| rate.is_finite() && *rate >= *limit);
 
         let (action, new_keep_bytes, reason) = if held.room < critical_room {
             if current_keep_bytes < self.cfg.max_keep_bytes && cooldown_ready {
@@ -207,6 +249,36 @@ impl WatchController {
                     format!(
                         "room {} < critical floor {} (min_room/2); blocking tighten",
                         held.room, critical_room
+                    ),
+                )
+            }
+        } else if let Some((limit, rate)) = thrashing {
+            if current_keep_bytes < self.cfg.max_keep_bytes && cooldown_ready {
+                let target = current_keep_bytes
+                    .saturating_add(self.cfg.step_bytes)
+                    .min(self.cfg.max_keep_bytes);
+                (
+                    WatchAction::RelaxThrashGuard,
+                    target,
+                    format!(
+                        "pages_brought_in_per_sec={rate:.1} >= thrash_high={limit:.1}; relaxing keep upward"
+                    ),
+                )
+            } else if !cooldown_ready {
+                (
+                    WatchAction::Cooldown,
+                    current_keep_bytes,
+                    format!(
+                        "cooldown active ({}s); pages_brought_in_per_sec={rate:.1} >= thrash_high={limit:.1}, blocking tighten",
+                        self.cfg.cooldown.as_secs()
+                    ),
+                )
+            } else {
+                (
+                    WatchAction::Hold,
+                    current_keep_bytes,
+                    format!(
+                        "pages_brought_in_per_sec={rate:.1} >= thrash_high={limit:.1}; keep already at max_keep"
                     ),
                 )
             }
@@ -269,6 +341,7 @@ impl WatchController {
             psi_full_avg10: psi.full.avg10,
             psi_full_total_us: psi.full.total_us,
             psi_some_avg10: psi.some.avg10,
+            pages_brought_in_per_sec: thrash_rate_pages_per_sec,
             in_memory_bytes: held.in_memory,
             put_away_bytes: held.put_away,
             room_bytes: held.room,
@@ -319,6 +392,7 @@ fn build_direct_decision(
         psi_full_avg10: psi.full.avg10,
         psi_full_total_us: psi.full.total_us,
         psi_some_avg10: psi.some.avg10,
+        pages_brought_in_per_sec: None,
         in_memory_bytes: held.in_memory,
         put_away_bytes: held.put_away,
         room_bytes: held.room,
@@ -404,12 +478,46 @@ pub fn run_watch(
 
     let mut current_keep = initial_keep_bytes;
     let interval = controller.config().interval;
+    let has_thrash_high = controller.config().thrash_high.is_some();
+    let mut stats_enabled = true;
+    let mut warned_stats_unsupported = false;
+    let mut prev_brought_in: Option<(Instant, u64)> = None;
+
+    let mut poll_away_stats = |now: Instant| -> (Option<f64>, Option<u64>) {
+        if !stats_enabled {
+            return (None, None);
+        }
+        match control.away_stats() {
+            Ok(stats) => {
+                let rate = prev_brought_in.and_then(|(prev_at, prev_pages)| {
+                    compute_thrash_rate(prev_pages, prev_at, stats.pages_brought_in, now)
+                });
+                prev_brought_in = Some((now, stats.pages_brought_in));
+                (rate, stats.keep_bytes)
+            }
+            Err(SysError::Unsupported { .. }) => {
+                stats_enabled = false;
+                if has_thrash_high && !warned_stats_unsupported {
+                    warned_stats_unsupported = true;
+                    eprintln!(
+                        "warning: AWAY_STATS(18) unsupported by loaded virtax_host.ko (-ENOTTY); --thrash-high disabled, continuing in PSI-only mode"
+                    );
+                }
+                (None, None)
+            }
+            Err(err) => {
+                eprintln!("warning: AWAY_STATS(18) poll failed: {err}");
+                (None, None)
+            }
+        }
+    };
 
     let loop_result: Result<()> = (|| {
         if sync_initial_keep {
             let now = Instant::now();
             let psi = read_memory_psi(psi_path)?;
             let held = control.held()?;
+            let _ = poll_away_stats(now);
             let mut init_decision = build_direct_decision(
                 controller.config(),
                 &psi,
@@ -434,7 +542,11 @@ pub fn run_watch(
             let now = Instant::now();
             let psi = read_memory_psi(psi_path)?;
             let held = control.held()?;
-            let mut decision = controller.evaluate(now, &psi, &held, current_keep);
+            let (thrash_rate, live_keep_bytes) = poll_away_stats(now);
+            if !controller.config().dry_run {
+                current_keep = sync_live_keep(current_keep, live_keep_bytes);
+            }
+            let mut decision = controller.evaluate(now, &psi, &held, current_keep, thrash_rate);
 
             if decision.action.is_write() && decision.new_keep_bytes != current_keep {
                 current_keep = apply_decision(
@@ -463,7 +575,7 @@ pub fn run_watch(
             current_keep,
             target_keep,
             WatchAction::Restore,
-            "restoring worker.toml keep ceiling on watch exit (--restore-on-exit)".to_string(),
+            "restoring initial keep ceiling on watch exit (--restore-on-exit)".to_string(),
         );
         match apply_decision(
             control,
@@ -502,6 +614,7 @@ mod tests {
             psi_high: 10.0,
             psi_low: 1.0,
             psi_metric: PsiMetric::Full,
+            thrash_high: None,
             min_room_bytes: 256 * 1024 * 1024,
             cooldown: Duration::from_secs(10),
             interval: Duration::from_secs(1),
@@ -536,11 +649,23 @@ mod tests {
     fn tightens_on_high_psi_and_clamps_to_min_keep() {
         let ctrl = WatchController::new(base_config()).unwrap();
         let now = Instant::now();
-        let d = ctrl.evaluate(now, &psi(15.0), &held(512 * 1024 * 1024), 512 * 1024 * 1024);
+        let d = ctrl.evaluate(
+            now,
+            &psi(15.0),
+            &held(512 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d.action, WatchAction::Tighten);
         assert_eq!(d.new_keep_bytes, 384 * 1024 * 1024);
 
-        let d_min = ctrl.evaluate(now, &psi(20.0), &held(512 * 1024 * 1024), 128 * 1024 * 1024);
+        let d_min = ctrl.evaluate(
+            now,
+            &psi(20.0),
+            &held(512 * 1024 * 1024),
+            128 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d_min.action, WatchAction::Hold);
         assert_eq!(d_min.new_keep_bytes, 128 * 1024 * 1024);
     }
@@ -561,7 +686,13 @@ mod tests {
                 ..Default::default()
             },
         };
-        let d = ctrl.evaluate(now, &sample, &held(512 * 1024 * 1024), 512 * 1024 * 1024);
+        let d = ctrl.evaluate(
+            now,
+            &sample,
+            &held(512 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d.action, WatchAction::Tighten);
         assert_eq!(d.psi_metric, PsiMetric::Some);
         assert_eq!(d.psi_value, 12.5);
@@ -572,7 +703,13 @@ mod tests {
     fn holds_inside_deadband() {
         let ctrl = WatchController::new(base_config()).unwrap();
         let now = Instant::now();
-        let d = ctrl.evaluate(now, &psi(5.0), &held(512 * 1024 * 1024), 512 * 1024 * 1024);
+        let d = ctrl.evaluate(
+            now,
+            &psi(5.0),
+            &held(512 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d.action, WatchAction::Hold);
         assert_eq!(d.new_keep_bytes, 512 * 1024 * 1024);
     }
@@ -588,6 +725,7 @@ mod tests {
             &psi(25.0),
             &held(512 * 1024 * 1024),
             512 * 1024 * 1024,
+            None,
         );
         assert_eq!(d_cool.action, WatchAction::Cooldown);
 
@@ -596,6 +734,7 @@ mod tests {
             &psi(25.0),
             &held(512 * 1024 * 1024),
             512 * 1024 * 1024,
+            None,
         );
         assert_eq!(d_ready.action, WatchAction::Tighten);
     }
@@ -604,11 +743,23 @@ mod tests {
     fn relaxes_on_low_psi_and_clamps_to_max_keep() {
         let ctrl = WatchController::new(base_config()).unwrap();
         let now = Instant::now();
-        let d = ctrl.evaluate(now, &psi(0.5), &held(512 * 1024 * 1024), 512 * 1024 * 1024);
+        let d = ctrl.evaluate(
+            now,
+            &psi(0.5),
+            &held(512 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d.action, WatchAction::Relax);
         assert_eq!(d.new_keep_bytes, 640 * 1024 * 1024);
 
-        let d_max = ctrl.evaluate(now, &psi(0.0), &held(512 * 1024 * 1024), 1024 * 1024 * 1024);
+        let d_max = ctrl.evaluate(
+            now,
+            &psi(0.0),
+            &held(512 * 1024 * 1024),
+            1024 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d_max.action, WatchAction::Hold);
         assert_eq!(d_max.new_keep_bytes, 1024 * 1024 * 1024);
     }
@@ -618,11 +769,23 @@ mod tests {
         let ctrl = WatchController::new(base_config()).unwrap();
         let now = Instant::now();
 
-        let d_guard = ctrl.evaluate(now, &psi(30.0), &held(200 * 1024 * 1024), 512 * 1024 * 1024);
+        let d_guard = ctrl.evaluate(
+            now,
+            &psi(30.0),
+            &held(200 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d_guard.action, WatchAction::RoomFloorGuard);
         assert_eq!(d_guard.new_keep_bytes, 512 * 1024 * 1024);
 
-        let d_crit = ctrl.evaluate(now, &psi(30.0), &held(100 * 1024 * 1024), 512 * 1024 * 1024);
+        let d_crit = ctrl.evaluate(
+            now,
+            &psi(30.0),
+            &held(100 * 1024 * 1024),
+            512 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d_crit.action, WatchAction::RelaxRoomGuard);
         assert_eq!(d_crit.new_keep_bytes, 640 * 1024 * 1024);
     }
@@ -680,6 +843,7 @@ mod tests {
             psi_high: 5.0,
             psi_low: 0.5,
             psi_metric: PsiMetric::Full,
+            thrash_high: None,
             min_room_bytes: 256 * 1024 * 1024,
             cooldown: Duration::from_secs(2),
             interval: Duration::from_secs(1),
@@ -687,7 +851,13 @@ mod tests {
         };
         let mut ctrl = WatchController::new(cfg).unwrap();
         let t0 = Instant::now();
-        let d1 = ctrl.evaluate(t0, &psi(0.0), &held(1024 * 1024 * 1024), 768 * 1024 * 1024);
+        let d1 = ctrl.evaluate(
+            t0,
+            &psi(0.0),
+            &held(1024 * 1024 * 1024),
+            768 * 1024 * 1024,
+            None,
+        );
         assert_eq!(d1.action, WatchAction::Relax);
         assert_eq!(d1.new_keep_bytes, 896 * 1024 * 1024);
         ctrl.record_change(t0);
@@ -697,6 +867,7 @@ mod tests {
             &psi(0.0),
             &held(1024 * 1024 * 1024),
             896 * 1024 * 1024,
+            None,
         );
         assert_eq!(d2.action, WatchAction::Cooldown);
 
@@ -705,6 +876,7 @@ mod tests {
             &psi(0.0),
             &held(1024 * 1024 * 1024),
             896 * 1024 * 1024,
+            None,
         );
         assert_eq!(d3.action, WatchAction::Relax);
         assert_eq!(d3.new_keep_bytes, 1024 * 1024 * 1024);
@@ -737,5 +909,83 @@ mod tests {
             ),
             256 * 1024 * 1024
         );
+    }
+
+    #[test]
+    fn thrash_guard_relaxes_before_psi_tighten_and_respects_room_floor() {
+        let mut cfg = base_config();
+        cfg.thrash_high = Some(500.0);
+        let mut ctrl = WatchController::new(cfg).unwrap();
+        let t0 = Instant::now();
+
+        let d_thrash = ctrl.evaluate(
+            t0,
+            &psi(25.0),
+            &held(512 * 1024 * 1024),
+            512 * 1024 * 1024,
+            Some(750.0),
+        );
+        assert_eq!(d_thrash.action, WatchAction::RelaxThrashGuard);
+        assert_eq!(d_thrash.new_keep_bytes, 640 * 1024 * 1024);
+        assert_eq!(d_thrash.pages_brought_in_per_sec, Some(750.0));
+        assert!(d_thrash.action.is_write());
+
+        ctrl.record_change(t0);
+        let d_cool = ctrl.evaluate(
+            t0 + Duration::from_secs(3),
+            &psi(25.0),
+            &held(512 * 1024 * 1024),
+            640 * 1024 * 1024,
+            Some(900.0),
+        );
+        assert_eq!(d_cool.action, WatchAction::Cooldown);
+        assert_eq!(d_cool.new_keep_bytes, 640 * 1024 * 1024);
+
+        let d_max = ctrl.evaluate(
+            t0 + Duration::from_secs(15),
+            &psi(25.0),
+            &held(512 * 1024 * 1024),
+            1024 * 1024 * 1024,
+            Some(900.0),
+        );
+        assert_eq!(d_max.action, WatchAction::Hold);
+
+        let d_room = ctrl.evaluate(
+            t0 + Duration::from_secs(15),
+            &psi(25.0),
+            &held(64 * 1024 * 1024),
+            512 * 1024 * 1024,
+            Some(900.0),
+        );
+        assert_eq!(d_room.action, WatchAction::RelaxRoomGuard);
+
+        assert_eq!(compute_thrash_rate(100, t0, 200, t0), None);
+        assert_eq!(
+            compute_thrash_rate(200, t0, 100, t0 + Duration::from_secs(2)),
+            Some(0.0)
+        );
+        assert_eq!(
+            compute_thrash_rate(100, t0, 1100, t0 + Duration::from_secs(2)),
+            Some(500.0)
+        );
+
+        let mut bad_thrash = base_config();
+        bad_thrash.thrash_high = Some(0.0);
+        assert!(bad_thrash.validate().is_err());
+        bad_thrash.thrash_high = Some(f64::NAN);
+        assert!(bad_thrash.validate().is_err());
+        bad_thrash.thrash_high = Some(-10.0);
+        assert!(bad_thrash.validate().is_err());
+    }
+
+    #[test]
+    fn sync_live_keep_respects_bounded_kernel_value() {
+        let fallback = 512 * 1024 * 1024;
+        assert_eq!(
+            sync_live_keep(fallback, Some(256 * 1024 * 1024)),
+            256 * 1024 * 1024
+        );
+        assert_eq!(sync_live_keep(fallback, None), fallback);
+        assert_eq!(sync_live_keep(fallback, Some(NO_LIMIT)), fallback);
     }
 }

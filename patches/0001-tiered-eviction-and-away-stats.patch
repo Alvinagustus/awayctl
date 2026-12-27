@@ -1,0 +1,977 @@
+diff --git a/worker/kernel/src/abi.rs b/worker/kernel/src/abi.rs
+index 22c0500..b1a963e 100644
+--- a/worker/kernel/src/abi.rs
++++ b/worker/kernel/src/abi.rs
+@@ -4,6 +4,15 @@ pub const MOST_LAYERS: usize = 64;
+ /// The number of this ABI, as abi.h and abi.zig say it.
+ pub const VERSION: u32 = 2;
+ 
++pub const PRIORITY_BULK: u32 = 0;
++pub const PRIORITY_NORMAL: u32 = 1;
++pub const PRIORITY_HIGH: u32 = 2;
++pub const PRIORITY_PINNED: u32 = 3;
++pub const PRIORITY_QUERY: u32 = u32::MAX;
++
++pub const FEATURE_TIERED_EVICTION: u32 = 1 << 0;
++pub const FEATURE_AWAY_STATS: u32 = 1 << 1;
++
+ pub type Name = [u8; NAME_SIZE];
+ pub type Path = [u8; PATH_SIZE];
+ 
+@@ -232,6 +241,36 @@ pub struct Regions {
+     pub total: u64,
+ }
+ 
++#[repr(C)]
++#[derive(Clone, Copy)]
++pub struct RegionPriority {
++    pub region: Name,
++    pub priority: u32,
++    pub previous: u32,
++    pub failure: u32,
++    pub reserved: u32,
++}
++
++#[repr(C)]
++#[derive(Clone, Copy, Default)]
++pub struct AwayStats {
++    pub keep_bytes: u64,
++    pub in_memory_bytes: u64,
++    pub put_away_bytes: u64,
++    pub room_bytes: u64,
++    pub pages_evicted: u64,
++    pub pages_brought_in: u64,
++    pub bring_faults: u64,
++    pub evict_skips_pinned: u64,
++    pub evict_passes_bulk: u64,
++    pub evict_passes_normal: u64,
++    pub evict_passes_high: u64,
++    pub pinned_regions: u32,
++    pub bulk_regions: u32,
++    pub features: u32,
++    pub reserved: u32,
++}
++
+ #[repr(C)]
+ pub struct Take {
+     pub memory: Name,
+@@ -259,6 +298,8 @@ nix::ioctl_readwrite!(merge, b'x', 13, Merge);
+ nix::ioctl_readwrite!(read, b'x', 14, Read);
+ nix::ioctl_readwrite!(write, b'x', 15, Write);
+ nix::ioctl_readwrite!(regions, b'x', 16, Regions);
++nix::ioctl_readwrite!(region_priority, b'x', 17, RegionPriority);
++nix::ioctl_readwrite!(away_stats, b'x', 18, AwayStats);
+ nix::ioctl_readwrite!(take, b'x', 1, Take);
+ nix::ioctl_readwrite!(release, b'x', 2, Release);
+ nix::ioctl_none!(seal, b'x', 3);
+@@ -285,5 +326,5 @@ macro_rules! plain {
+ 
+ plain!(
+     Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove,
+-    Forget, PutAway, Held, Open, Runs, Take, Listed, Regions
++    Forget, PutAway, Held, Open, Runs, Take, Listed, Regions, RegionPriority, AwayStats
+ );
+diff --git a/worker/kernel/src/control.rs b/worker/kernel/src/control.rs
+index eadada6..0afdec4 100644
+--- a/worker/kernel/src/control.rs
++++ b/worker/kernel/src/control.rs
+@@ -525,6 +525,74 @@ impl Control {
+             regions: argument.regions,
+         })
+     }
++
++    pub fn region_priority_raw(
++        &self,
++        region: &RegionName,
++        priority: u32,
++        reserved: u32,
++    ) -> io::Result<(u32, u32)> {
++        let mut argument = abi::RegionPriority::zeroed();
++        argument.region = region.encode();
++        argument.priority = priority;
++        argument.reserved = reserved;
++        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
++        unsafe { abi::region_priority(self.0.as_raw_fd(), &mut *argument) }?;
++        Ok((argument.previous, argument.failure))
++    }
++
++    pub fn set_region_priority(
++        &self,
++        region: &RegionName,
++        priority: u32,
++    ) -> io::Result<Result<u32, u32>> {
++        let (previous, failure) = self.region_priority_raw(region, priority, 0)?;
++        if failure == abi::NONE {
++            Ok(Ok(previous))
++        } else {
++            Ok(Err(failure))
++        }
++    }
++
++    pub fn away_stats(&self) -> io::Result<AwayStats> {
++        let mut argument = abi::AwayStats::zeroed();
++        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
++        unsafe { abi::away_stats(self.0.as_raw_fd(), &mut *argument) }?;
++        Ok(AwayStats {
++            keep_bytes: (argument.keep_bytes != u64::MAX).then_some(Bytes(argument.keep_bytes)),
++            in_memory_bytes: Bytes(argument.in_memory_bytes),
++            put_away_bytes: Bytes(argument.put_away_bytes),
++            room_bytes: Bytes(argument.room_bytes),
++            pages_evicted: argument.pages_evicted,
++            pages_brought_in: argument.pages_brought_in,
++            bring_faults: argument.bring_faults,
++            evict_skips_pinned: argument.evict_skips_pinned,
++            evict_passes_bulk: argument.evict_passes_bulk,
++            evict_passes_normal: argument.evict_passes_normal,
++            evict_passes_high: argument.evict_passes_high,
++            pinned_regions: argument.pinned_regions,
++            bulk_regions: argument.bulk_regions,
++            features: argument.features,
++        })
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct AwayStats {
++    pub keep_bytes: Option<Bytes>,
++    pub in_memory_bytes: Bytes,
++    pub put_away_bytes: Bytes,
++    pub room_bytes: Bytes,
++    pub pages_evicted: u64,
++    pub pages_brought_in: u64,
++    pub bring_faults: u64,
++    pub evict_skips_pinned: u64,
++    pub evict_passes_bulk: u64,
++    pub evict_passes_normal: u64,
++    pub evict_passes_high: u64,
++    pub pinned_regions: u32,
++    pub bulk_regions: u32,
++    pub features: u32,
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+diff --git a/worker/kernel/src/lib.rs b/worker/kernel/src/lib.rs
+index 83dba44..e8d138a 100644
+--- a/worker/kernel/src/lib.rs
++++ b/worker/kernel/src/lib.rs
+@@ -1,3 +1,7 @@
++pub use abi::{
++    FEATURE_AWAY_STATS, FEATURE_TIERED_EVICTION, PRIORITY_BULK, PRIORITY_HIGH, PRIORITY_NORMAL,
++    PRIORITY_PINNED, PRIORITY_QUERY,
++};
+ mod abi;
+ mod control;
+ pub mod externs;
+@@ -13,7 +17,7 @@ use std::fs::{File, OpenOptions};
+ use std::io;
+ use std::path::Path;
+ 
+-pub use control::{Control, Held, Keeping, Listed, Told};
++pub use control::{AwayStats, Control, Held, Keeping, Listed, Told};
+ pub use failures::{
+     CreateFailure, Error, ExportFailure, ForgetFailure, FreezeFailure, LayerExists, LayerInUse,
+     LayerIncomplete, MergeFailure, NoRoom, NoSuchLayer, NoSuchMemory, NoSuchRegion, NotShared,
+@@ -212,6 +216,14 @@ mod tests {
+                 "write",
+                 nix::request_code_readwrite!(b'x', 15, size_of::<abi::Write>()),
+             ),
++            (
++                "region_priority",
++                nix::request_code_readwrite!(b'x', 17, size_of::<abi::RegionPriority>()),
++            ),
++            (
++                "away_stats",
++                nix::request_code_readwrite!(b'x', 18, size_of::<abi::AwayStats>()),
++            ),
+         ];
+         let missing: Vec<_> = commands
+             .iter()
+@@ -249,6 +261,8 @@ mod tests {
+         assert_eq!(size_of::<abi::Forget>(), 64 + 8);
+         assert_eq!(size_of::<abi::PutAway>(), 4096 + 32);
+         assert_eq!(size_of::<abi::Held>(), 40);
++        assert_eq!(size_of::<abi::RegionPriority>(), 80);
++        assert_eq!(size_of::<abi::AwayStats>(), 104);
+         assert_eq!(size_of::<abi::Open>(), 64 + 16);
+         assert_eq!(size_of::<abi::Runs>(), 24);
+     }
+diff --git a/worker/kernel/tests/memory/away.rs b/worker/kernel/tests/memory/away.rs
+index 08f66fc..416b868 100644
+--- a/worker/kernel/tests/memory/away.rs
++++ b/worker/kernel/tests/memory/away.rs
+@@ -2257,3 +2257,258 @@ fn reads_of_pages_put_away_go_at_the_files_rate() {
+     );
+     stop_putting_away(&control);
+ }
++
++
++fn region_away_bytes(control: &Control, name: &virtax_host_module::RegionName) -> u64 {
++    control
++        .regions()
++        .unwrap()
++        .unwrap_or_default()
++        .into_iter()
++        .find(|r| &r.region == name)
++        .map(|r| r.away.0)
++        .unwrap_or(0)
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn bulk_evicts_before_normal_and_high() {
++    const REGION_PAGES: u64 = 16 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("tier-order", 256 * MIB);
++    let keep = 32 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let (r_bulk, m_bulk) = mapped(&control, REGION_PAGES, &[], &format!("tier-bulk-{run}"));
++    let (r_norm, m_norm) = mapped(&control, REGION_PAGES, &[], &format!("tier-norm-{run}"));
++    let (r_high, m_high) = mapped(&control, REGION_PAGES, &[], &format!("tier-high-{run}"));
++
++    assert_eq!(
++        control.set_region_priority(&r_bulk.name, crate::abi::PRIORITY_BULK).unwrap(),
++        Ok(crate::abi::PRIORITY_NORMAL)
++    );
++    assert_eq!(
++        control.set_region_priority(&r_high.name, crate::abi::PRIORITY_HIGH).unwrap(),
++        Ok(crate::abi::PRIORITY_NORMAL)
++    );
++
++    let before = control.away_stats().unwrap();
++    for (tag, mapping) in [(1, &m_bulk), (2, &m_norm), (3, &m_high)] {
++        for index in 0..REGION_PAGES {
++            fill(mapping, tag, index);
++        }
++    }
++
++    let _ = settled(&control, Asked::InMemoryAtMost(keep));
++    let after = control.away_stats().unwrap();
++    let away_bulk = region_away_bytes(&control, &r_bulk.name);
++    let away_norm = region_away_bytes(&control, &r_norm.name);
++    let away_high = region_away_bytes(&control, &r_high.name);
++
++    assert!(away_bulk > 0, "BULK region must evict first");
++    assert!(
++        away_bulk >= away_norm && away_norm >= away_high,
++        "expected bulk >= normal >= high away bytes, got bulk={away_bulk} norm={away_norm} high={away_high}"
++    );
++    assert!(
++        after.evict_passes_bulk > before.evict_passes_bulk,
++        "evict_passes_bulk must increment"
++    );
++
++    removed(&control, vec![(r_bulk, m_bulk), (r_norm, m_norm), (r_high, m_high)]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn pinned_region_never_evicts() {
++    const REGION_PAGES: u64 = 16 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("tier-pin", 256 * MIB);
++    let keep = 20 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let (r_pin, m_pin) = mapped(&control, REGION_PAGES, &[], &format!("pin-a-{run}"));
++    let (r_bulk, m_bulk) = mapped(&control, REGION_PAGES, &[], &format!("pin-b-{run}"));
++
++    assert_eq!(
++        control.set_region_priority(&r_pin.name, crate::abi::PRIORITY_PINNED).unwrap(),
++        Ok(crate::abi::PRIORITY_NORMAL)
++    );
++    assert_eq!(
++        control.set_region_priority(&r_bulk.name, crate::abi::PRIORITY_BULK).unwrap(),
++        Ok(crate::abi::PRIORITY_NORMAL)
++    );
++
++    let before = control.away_stats().unwrap();
++    for index in 0..REGION_PAGES {
++        fill(&m_pin, 10, index);
++    }
++    for index in 0..REGION_PAGES {
++        fill(&m_bulk, 20, index);
++    }
++
++    let _ = settled(&control, Asked::InMemoryAtMost(keep));
++    let after = control.away_stats().unwrap();
++    assert_eq!(region_away_bytes(&control, &r_pin.name), 0, "PINNED region must keep away_bytes == 0");
++    assert!(region_away_bytes(&control, &r_bulk.name) > 0, "BULK region must absorb eviction");
++    assert!(
++        after.evict_skips_pinned > before.evict_skips_pinned,
++        "evict_skips_pinned must increment"
++    );
++    assert_eq!(whole(&m_pin, 10, REGION_PAGES), 0);
++
++    removed(&control, vec![(r_pin, m_pin), (r_bulk, m_bulk)]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn cow_shared_layer_inherits_max_priority() {
++    const REGION_PAGES: u64 = 16 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("tier-cow", 256 * MIB);
++    let keep = 20 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let (base, base_map) = mapped(&control, REGION_PAGES, &[], &format!("cow-base-{run}"));
++    for index in 0..REGION_PAGES {
++        fill(&base_map, 30, index);
++    }
++    drop(base_map);
++    let next_own = own();
++    let frozen = control.freeze(&base.name, &next_own).unwrap().unwrap();
++    let shared_layer = match &frozen.chain.under[0] {
++        virtax_host_module::Under::Shared(name) | virtax_host_module::Under::Provided(name) => name.clone(),
++    };
++    let _ = control.remove(&base.name);
++
++    let (r_pin, m_pin) = mapped(&control, REGION_PAGES, &[shared_layer.clone()], &format!("cow-pin-{run}"));
++    let (r_bulk, m_bulk) = mapped(&control, REGION_PAGES, &[shared_layer.clone()], &format!("cow-bulk-{run}"));
++
++    control.set_region_priority(&r_pin.name, crate::abi::PRIORITY_PINNED).unwrap().unwrap();
++    control.set_region_priority(&r_bulk.name, crate::abi::PRIORITY_BULK).unwrap().unwrap();
++
++    let before = control.away_stats().unwrap();
++    for index in 0..REGION_PAGES {
++        fill(&m_bulk, 40, index);
++    }
++    let _ = settled(&control, Asked::PutAway(4 * MIB));
++
++    let after = control.away_stats().unwrap();
++    assert!(
++        after.evict_skips_pinned > before.evict_skips_pinned,
++        "shared CoW layer inherited PINNED from r_pin and must be skipped"
++    );
++    assert_eq!(whole(&m_pin, 30, REGION_PAGES), 0);
++
++    removed(&control, vec![(r_pin, m_pin), (r_bulk, m_bulk)]);
++    forgotten(&control, [&shared_layer]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn all_pinned_exceeding_keep_does_not_deadlock() {
++    const REGION_PAGES: u64 = 16 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("all-pinned", 128 * MIB);
++    let keep = 4 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let (r_pin, m_pin) = mapped(&control, REGION_PAGES, &[], &format!("allpin-a-{run}"));
++    control.set_region_priority(&r_pin.name, crate::abi::PRIORITY_PINNED).unwrap().unwrap();
++
++    let started_fault = Instant::now();
++    for index in 0..REGION_PAGES {
++        fill(&m_pin, 50, index);
++    }
++    assert!(
++        started_fault.elapsed() < Duration::from_secs(5),
++        "fault path stalled under all-pinned soft ceiling"
++    );
++
++    let dst = control.create(Bytes(4 * MIB), &[], &own()).unwrap().unwrap();
++    control.set_region_priority(&dst.name, crate::abi::PRIORITY_PINNED).unwrap().unwrap();
++    let dst_mem = memory(&format!("allpin-w-{run}"));
++    control.map(&dst.name, &dst_mem, Bytes(0)).unwrap().unwrap();
++    let buf = vec![0x5Au8; (4 * MIB) as usize];
++    let started_write = Instant::now();
++    let res = control.write(&dst.name, Bytes(0), &buf).unwrap();
++    let write_took = started_write.elapsed();
++    assert_eq!(res, Ok(Bytes(4 * MIB)), "all-pinned write should proceed via soft ceiling");
++    assert!(
++        write_took < Duration::from_millis(1000),
++        "roomWithin stalled under all-pinned soft ceiling: {write_took:?}"
++    );
++    assert_eq!(region_away_bytes(&control, &r_pin.name), 0);
++
++    let _ = control.remove(&dst.name);
++    removed(&control, vec![(r_pin, m_pin)]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn away_stats_matches_live_keep_and_thrash_counters() {
++    const REGION_PAGES: u64 = 16 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("stats-live", 128 * MIB);
++    let keep = 8 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let s0 = control.away_stats().unwrap();
++    assert_eq!(s0.keep_bytes, Some(Bytes(keep)));
++    assert_eq!(
++        s0.features,
++        crate::abi::FEATURE_TIERED_EVICTION | crate::abi::FEATURE_AWAY_STATS
++    );
++
++    let (r, m) = mapped(&control, REGION_PAGES, &[], &format!("stats-{run}"));
++    for index in 0..REGION_PAGES {
++        fill(&m, 60, index);
++    }
++    let _ = settled(&control, Asked::InMemoryAtMost(keep));
++    assert_eq!(whole(&m, 60, REGION_PAGES), 0);
++
++    let s1 = control.away_stats().unwrap();
++    assert_eq!(s1.keep_bytes, Some(Bytes(keep)));
++    assert!(s1.pages_evicted > s0.pages_evicted, "pages_evicted must increase");
++    assert!(s1.pages_brought_in > s0.pages_brought_in, "pages_brought_in must increase");
++    assert!(s1.bring_faults > s0.bring_faults, "bring_faults must increase");
++    assert!(s1.pages_brought_in >= s1.bring_faults);
++
++    removed(&control, vec![(r, m)]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn region_priority_invalid_args_rejected() {
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let (r, m) = mapped(&control, 16, &[], &format!("prio-inv-{run}"));
++
++    let missing = virtax_host_module::RegionName::try_from("no-such-region-xyz").unwrap();
++    assert_eq!(
++        control.set_region_priority(&missing, crate::abi::PRIORITY_PINNED).unwrap(),
++        Err(crate::abi::NO_SUCH_REGION)
++    );
++
++    let err_prio = control.region_priority_raw(&r.name, 4, 0).unwrap_err();
++    assert_eq!(err_prio.raw_os_error(), Some(libc::EINVAL));
++
++    let err_res = control.region_priority_raw(&r.name, crate::abi::PRIORITY_PINNED, 1).unwrap_err();
++    assert_eq!(err_res.raw_os_error(), Some(libc::EINVAL));
++
++    let (prev, failure) = control.region_priority_raw(&r.name, crate::abi::PRIORITY_QUERY, 0).unwrap();
++    assert_eq!(failure, crate::abi::NONE);
++    assert_eq!(prev, crate::abi::PRIORITY_NORMAL);
++
++    removed(&control, vec![(r, m)]);
++}
+diff --git a/worker/kernel/zig/Away.zig b/worker/kernel/zig/Away.zig
+index de88cb0..c277d4c 100644
+--- a/worker/kernel/zig/Away.zig
++++ b/worker/kernel/zig/Away.zig
+@@ -44,16 +44,29 @@ var last_evicted: u64 = 0;
+ var ended: u64 = 0;
+ var keep: u64 = no_limit;
+ 
+-var cursor: ?*Layer = null;
+-var hand: u64 = 0;
+-var pass_began: u64 = 0;
++const tier_count = 3;
++var cursors: [tier_count]?*Layer = .{ null, null, null };
++var hands: [tier_count]u64 = .{ 0, 0, 0 };
++var pass_began: [tier_count]u64 = .{ 0, 0, 0 };
++
++var all_pinned: bool = false;
++var all_pinned_held: u64 = 0;
++
++var pages_evicted: u64 = 0;
++var pages_brought_in: u64 = 0;
++var bring_faults: u64 = 0;
++var evict_skips_pinned: u64 = 0;
++var evict_passes_bulk: u64 = 0;
++var evict_passes_normal: u64 = 0;
++var evict_passes_high: u64 = 0;
+ 
+ const settle_ms = 500;
+ 
+ /// What one try to put pages away came to: some put away; none to put away
+ /// now; none until the lap settles; the batch or the page-cache bound full,
+-/// so it must drain first; or no slot left in the file at all.
+-const Evicted = enum { one, none, later, full, no_room };
++/// so it must drain first; no slot left in the file at all; or every
++/// resident page belongs to a pinned or widely-shared layer.
++const Evicted = enum { one, none, later, full, no_room, all_pinned };
+ 
+ const most_sharing = 256;
+ /// The regions that share the layer being put away, and the pages of the run
+@@ -363,7 +376,11 @@ fn bringOne(layer: *Layer, index: u64, slot: u64) Layer.Error!?*kernel.Page {
+     var brought = false;
+     beginBringing();
+     const found = kernel.store.bring(layer.store, index, slot, page, &brought);
+-    if (brought) virtax_away_free_slot(slot);
++    if (brought) {
++        _ = @atomicRmw(u64, &pages_brought_in, .Add, 1, .monotonic);
++        _ = @atomicRmw(u64, &bring_faults, .Add, 1, .monotonic);
++        virtax_away_free_slot(slot);
++    }
+     endBringing();
+     if (found != page) kernel.page.put(page);
+     return found;
+@@ -423,7 +440,11 @@ pub fn bring(layer: *Layer, index: u64, slot: u64) Layer.Error!?*kernel.Page {
+         var brought = false;
+         beginBringing();
+         const found = kernel.store.bring(layer.store, at, at_slot, page, &brought);
+-        if (brought) virtax_away_free_slot(at_slot);
++        if (brought) {
++            _ = @atomicRmw(u64, &pages_brought_in, .Add, 1, .monotonic);
++            if (at == index) _ = @atomicRmw(u64, &bring_faults, .Add, 1, .monotonic);
++            virtax_away_free_slot(at_slot);
++        }
+         endBringing();
+         if (at == index) result = found;
+         if (found != page) kernel.page.put(page);
+@@ -447,9 +468,29 @@ fn heldOver(need: u64) bool {
+     return limit != no_limit and kernel.away.held() + need > limit;
+ }
+ 
++fn isAllPinned() bool {
++    return @atomicLoad(bool, &all_pinned, .acquire);
++}
++
++fn allPinnedCurrent() bool {
++    return isAllPinned() and kernel.away.held() <= @atomicLoad(u64, &all_pinned_held, .acquire);
++}
++
++fn markAllPinned() void {
++    @atomicStore(u64, &all_pinned_held, kernel.away.held(), .release);
++    @atomicStore(bool, &all_pinned, true, .release);
++}
++
++pub fn clearAllPinned() void {
++    @atomicStore(u64, &all_pinned_held, 0, .release);
++    @atomicStore(bool, &all_pinned, false, .release);
++    if (over(0)) kernel.away.kick();
++}
++
+ fn makeRoom(need: u64) bool {
+     nudge();
+     if (!over(need)) return true;
++    if (allPinnedCurrent()) return true;
+     kernel.lock.hold();
+     defer kernel.lock.release();
+     var evicted: u64 = 0;
+@@ -465,6 +506,10 @@ fn makeRoom(need: u64) bool {
+                 return false;
+             },
+             .no_room => return false,
++            .all_pinned => {
++                markAllPinned();
++                return true;
++            },
+         }
+     }
+     return true;
+@@ -480,6 +525,7 @@ pub const room_bound_ms = 2000;
+ pub fn roomWithin(need: u64, bound_ms: u64) bool {
+     nudge();
+     if (!over(need)) return true;
++    if (allPinnedCurrent()) return true;
+     // The away thread makes the room, its write-backs one batch ahead of the
+     // next: made here, each batch would be written back and waited for in
+     // turn before a page more is laid.
+@@ -490,6 +536,7 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
+         if (kernel.away.dying()) return false;
+         const seen = kernel.away.seen();
+         if (!over(need)) return true;
++        if (allPinnedCurrent()) return true;
+         if (kernel.away.now() -% began >= bound_ms) return false;
+         kernel.away.kick();
+         if (kernel.away.wait(seen) != 0) return false;
+@@ -537,6 +584,12 @@ export fn virtax_away_work() callconv(.c) u64 {
+                 finish();
+                 return 0;
+             },
++            .all_pinned => {
++                markAllPinned();
++                finish();
++                kernel.away.freed();
++                return 0;
++            },
+             .no_room => {
+                 kernel.away.foundFull();
+                 finish();
+@@ -552,71 +605,145 @@ export fn virtax_away_work() callconv(.c) u64 {
+ }
+ 
+ pub fn unlisted(layer: *Layer) void {
+-    if (cursor != layer) return;
+-    cursor = null;
+-    hand = 0;
+-    layer.put();
++    for (0..tier_count) |tier| {
++        if (cursors[tier] == layer) {
++            cursors[tier] = null;
++            hands[tier] = 0;
++            layer.put();
++        }
++    }
+ }
+ 
+-fn advance() ?*Layer {
+-    const previous = cursor;
++fn advanceTier(tier: usize) ?*Layer {
++    const previous = cursors[tier];
+     const next = if (previous) |was| (if (was.isListed()) was.next else Layer.all) else Layer.all;
+-    if (next == null) pass_began = kernel.away.now();
++    if (next == null) pass_began[tier] = kernel.away.now();
+     if (next) |layer| layer.hold();
+     if (previous) |was| was.put();
+-    cursor = next;
+-    hand = 0;
++    cursors[tier] = next;
++    hands[tier] = 0;
+     return next;
+ }
+ 
++fn effectivePriority(layer: *Layer) u8 {
++    const count = sharing(layer, &shared_by);
++    if (count == 0) return @intCast(abi.priority_bulk);
++    if (count > most_sharing) return @intCast(abi.priority_pinned);
++    var max_prio: u8 = 0;
++    for (shared_by[0..count]) |region| {
++        if (region.priority > max_prio) max_prio = region.priority;
++    }
++    return max_prio;
++}
++
++fn recordTierEviction(tier: usize) void {
++    switch (tier) {
++        0 => _ = @atomicRmw(u64, &evict_passes_bulk, .Add, 1, .monotonic),
++        1 => _ = @atomicRmw(u64, &evict_passes_normal, .Add, 1, .monotonic),
++        2 => _ = @atomicRmw(u64, &evict_passes_high, .Add, 1, .monotonic),
++        else => {},
++    }
++}
++
+ fn cacheLeft() u64 {
+     const target = file orelse return bound;
+     return bound -| @max(kernel.file.cached(target), pending_len + draining_len);
+ }
+ 
+-fn evictOne(patient: bool, want: u64) Evicted {
+-    if (pending_len >= batch or cacheLeft() == 0) return .full;
+-    if (failed_at != 0 and kernel.away.now() -% failed_at < rest_ms) return .later;
+-    // With the file full, every page tried would scan the whole slot map
+-    // for nothing, all under the module's lock: say so at once.
+-    if (roomPages() == 0) return .no_room;
++fn evictOneTier(tier: usize, patient: bool, want: u64, saw_pinned: *bool) Evicted {
+     var visits: u64 = 0;
+     const limit = 2 * (kernel.away.held() + 1) + 64;
+     var wrapped: u32 = 0;
++    var matched_tier = false;
+     while (visits < limit) : (visits += 1) {
+         const layer = blk: {
+-            if (cursor) |current| {
++            if (cursors[tier]) |current| {
+                 if (current.isListed()) break :blk current;
+             }
+-            break :blk advance() orelse return .none;
++            break :blk advanceTier(tier) orelse {
++                wrapped += 1;
++                if (wrapped > 2) return .none;
++                continue;
++            };
+         };
+-        var index = hand;
++        const prio = effectivePriority(layer);
++        if (prio >= abi.priority_pinned) {
++            if (tier == 0 and !@atomicLoad(bool, &layer.filling, .acquire)) {
++                var probe: u64 = 0;
++                if (kernel.store.nextPage(layer.store, &probe)) {
++                    saw_pinned.* = true;
++                    _ = @atomicRmw(u64, &evict_skips_pinned, .Add, 1, .monotonic);
++                }
++            }
++            if (advanceTier(tier) == null) {
++                wrapped += 1;
++                if (!matched_tier or wrapped > 2) return .none;
++            }
++            continue;
++        }
++        if (prio != tier) {
++            if (advanceTier(tier) == null) {
++                wrapped += 1;
++                if (!matched_tier or wrapped > 2) return .none;
++            }
++            continue;
++        }
++        matched_tier = true;
++        var index = hands[tier];
+         if (@atomicLoad(bool, &layer.filling, .acquire) or !kernel.store.nextPage(layer.store, &index)) {
+-            if (advance() == null) {
++            if (advanceTier(tier) == null) {
+                 wrapped += 1;
+                 if (wrapped > 2) return .none;
+             }
+             continue;
+         }
+         if (layer.isTouched(index)) {
+-            hand = index + spare(layer, index);
++            hands[tier] = index + spare(layer, index);
+             continue;
+         }
+-        if (patient and kernel.away.now() -% pass_began < settle_ms) return .later;
++        if (patient and kernel.away.now() -% pass_began[tier] < settle_ms) return .later;
+         const most = @min(@max(want, 1), batch - pending_len, groupEnd(index) - index, cacheLeft());
+         if (most == 0) return .full;
+         const evicted = evict(layer, index, most) catch {
+-            hand = index + 1;
++            hands[tier] = index + 1;
+             return .none;
+         };
+-        hand = index + @max(evicted, 1);
++        hands[tier] = index + @max(evicted, 1);
+         last_evicted = evicted;
+-        if (evicted != 0) return .one;
++        if (evicted != 0) {
++            recordTierEviction(tier);
++            return .one;
++        }
+         if (roomPages() == 0) return .no_room;
+     }
+     return .none;
+ }
+ 
++fn evictOne(patient: bool, want: u64) Evicted {
++    if (pending_len >= batch or cacheLeft() == 0) return .full;
++    if (failed_at != 0 and kernel.away.now() -% failed_at < rest_ms) return .later;
++    // With the file full, every page tried would scan the whole slot map
++    // for nothing, all under the module's lock: say so at once.
++    if (roomPages() == 0) return .no_room;
++    var saw_pinned = false;
++    for (0..tier_count) |tier| {
++        const result = @call(.never_inline, evictOneTier, .{ tier, patient, want, &saw_pinned });
++        switch (result) {
++            .one => {
++                @atomicStore(bool, &all_pinned, false, .release);
++                return .one;
++            },
++            .full => return .full,
++            .no_room => return .no_room,
++            .later => return .later,
++            .none => {},
++            .all_pinned => return .all_pinned,
++        }
++    }
++    if (saw_pinned and over(want)) return .all_pinned;
++    return .none;
++}
++
+ fn groupEnd(index: u64) u64 {
+     return (index | (run_pages - 1)) + 1;
+ }
+@@ -690,6 +817,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+         for (pages[0..found], 0..) |page, offset| {
+             if (kernel.store.drop(layer.store, index + offset, page)) dropped += 1;
+         }
++        if (dropped != 0) _ = @atomicRmw(u64, &pages_evicted, .Add, dropped, .monotonic);
+         return dropped;
+     }
+     const target = file orelse return 0;
+@@ -716,6 +844,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+             _ = change(first + offset, .unflushed, .abandoned);
+         }
+     }
++    if (evicted != 0) _ = @atomicRmw(u64, &pages_evicted, .Add, evicted, .monotonic);
+     return evicted;
+ }
+ 
+@@ -753,6 +882,8 @@ pub fn order(argument: *abi.PutAway) c_int {
+         }
+     }
+     @atomicStore(u64, &keep, limit, .release);
++    @atomicStore(u64, &all_pinned_held, 0, .release);
++    @atomicStore(bool, &all_pinned, false, .release);
+     kernel.away.kick();
+     argument.keeping = if (limit == no_limit) no_limit else limit * page_size;
+     argument.room = roomPages() * page_size;
+@@ -793,10 +924,42 @@ pub fn held(argument: *abi.Held) c_int {
+     return 0;
+ }
+ 
++pub fn stats(argument: *abi.AwayStats) c_int {
++    const limit = keeping();
++    const used_now = usedPages();
++    const flushing_now = flushingPages();
++    const held_now = kernel.away.held() + flushing_now;
++    argument.keep_bytes = if (limit == no_limit) no_limit else limit * page_size;
++    argument.in_memory_bytes = held_now * page_size;
++    argument.put_away_bytes = used_now * page_size;
++    argument.room_bytes = (slots -| (used_now + flushing_now)) * page_size;
++    argument.pages_evicted = @atomicLoad(u64, &pages_evicted, .monotonic);
++    argument.pages_brought_in = @atomicLoad(u64, &pages_brought_in, .monotonic);
++    argument.bring_faults = @atomicLoad(u64, &bring_faults, .monotonic);
++    argument.evict_skips_pinned = @atomicLoad(u64, &evict_skips_pinned, .monotonic);
++    argument.evict_passes_bulk = @atomicLoad(u64, &evict_passes_bulk, .monotonic);
++    argument.evict_passes_normal = @atomicLoad(u64, &evict_passes_normal, .monotonic);
++    argument.evict_passes_high = @atomicLoad(u64, &evict_passes_high, .monotonic);
++    var pinned_count: u32 = 0;
++    var bulk_count: u32 = 0;
++    var region = Region.all;
++    while (region) |found| : (region = found.next) {
++        if (found.priority == abi.priority_pinned) pinned_count += 1;
++        if (found.priority == abi.priority_bulk) bulk_count += 1;
++    }
++    argument.pinned_regions = pinned_count;
++    argument.bulk_regions = bulk_count;
++    argument.features = abi.feature_tiered_eviction | abi.feature_away_stats;
++    argument.reserved = 0;
++    return 0;
++}
++
+ pub fn close() void {
+-    if (cursor) |layer| layer.put();
+-    cursor = null;
+-    hand = 0;
++    for (0..tier_count) |tier| {
++        if (cursors[tier]) |layer| layer.put();
++        cursors[tier] = null;
++        hands[tier] = 0;
++    }
+     if (reader) |opened| kernel.file.close(opened);
+     reader = null;
+     if (file) |opened| kernel.file.close(opened);
+diff --git a/worker/kernel/zig/Region.zig b/worker/kernel/zig/Region.zig
+index bb6c614..606a182 100644
+--- a/worker/kernel/zig/Region.zig
++++ b/worker/kernel/zig/Region.zig
+@@ -18,6 +18,7 @@ words: u64,
+ table: *kernel.Buckets,
+ memory: ?*Memory,
+ pins: u32,
++priority: u8,
+ at: u64,
+ next: ?*Region,
+ sibling: ?*Region,
+@@ -67,6 +68,7 @@ pub fn create(under: []const *Layer, name: abi.Name, pages: u64) error{OutOfMemo
+         .table = table,
+         .memory = null,
+         .pins = 0,
++        .priority = abi.priority_normal,
+         .at = 0,
+         .next = all,
+         .sibling = null,
+diff --git a/worker/kernel/zig/abi.zig b/worker/kernel/zig/abi.zig
+index 5bec876..bdd5736 100644
+--- a/worker/kernel/zig/abi.zig
++++ b/worker/kernel/zig/abi.zig
+@@ -4,6 +4,15 @@ pub const most_layers = 64;
+ /// The number of this ABI, as abi.h and src/abi.rs say it.
+ pub const version: u32 = 2;
+ 
++pub const priority_bulk: u32 = 0;
++pub const priority_normal: u32 = 1;
++pub const priority_high: u32 = 2;
++pub const priority_pinned: u32 = 3;
++pub const priority_query: u32 = 0xffff_ffff;
++
++pub const feature_tiered_eviction: u32 = 1 << 0;
++pub const feature_away_stats: u32 = 1 << 1;
++
+ pub const Name = [name_size]u8;
+ pub const Path = [path_size]u8;
+ 
+@@ -194,6 +203,32 @@ pub const Regions = extern struct {
+     total: u64,
+ };
+ 
++pub const RegionPriority = extern struct {
++    region: Name,
++    priority: u32,
++    previous: u32,
++    failure: Failure,
++    reserved: u32,
++};
++
++pub const AwayStats = extern struct {
++    keep_bytes: u64,
++    in_memory_bytes: u64,
++    put_away_bytes: u64,
++    room_bytes: u64,
++    pages_evicted: u64,
++    pages_brought_in: u64,
++    bring_faults: u64,
++    evict_skips_pinned: u64,
++    evict_passes_bulk: u64,
++    evict_passes_normal: u64,
++    evict_passes_high: u64,
++    pinned_regions: u32,
++    bulk_regions: u32,
++    features: u32,
++    reserved: u32,
++};
++
+ pub const Open = extern struct {
+     layer: Name,
+     size: u64,
+@@ -241,6 +276,8 @@ pub const control = struct {
+     pub const read = readWrite(14, Read);
+     pub const write = readWrite(15, Write);
+     pub const regions = readWrite(16, Regions);
++    pub const region_priority = readWrite(17, RegionPriority);
++    pub const away_stats = readWrite(18, AwayStats);
+ };
+ 
+ pub const memory = struct {
+@@ -255,7 +292,11 @@ pub const storage = struct {
+ };
+ 
+ comptime {
+-    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Open, Runs, Take }) |T| {
++    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Regions, RegionPriority, AwayStats, Open, Runs, Take }) |T| {
+         if (@sizeOf(T) >= 1 << 14) @compileError("an ioctl argument must stay under 16 KiB");
+     }
++    if (@sizeOf(RegionPriority) != 80) @compileError("RegionPriority size mismatch");
++    if (@sizeOf(AwayStats) != 104) @compileError("AwayStats size mismatch");
++    if (control.region_priority != 0xC050_7811) @compileError("region_priority ioctl mismatch");
++    if (control.away_stats != 0xC068_7812) @compileError("away_stats ioctl mismatch");
+ }
+diff --git a/worker/kernel/zig/control.zig b/worker/kernel/zig/control.zig
+index 47bcfe2..b5fc4d2 100644
+--- a/worker/kernel/zig/control.zig
++++ b/worker/kernel/zig/control.zig
+@@ -210,6 +210,7 @@ fn removeRegion(argument: *abi.Remove) c_int {
+     region.unlist();
+     if (region.memory) |memory| memory.drop(region);
+     region.destroy();
++    Away.clearAllPinned();
+     return done(argument);
+ }
+ 
+@@ -220,6 +221,24 @@ fn putAway(argument: *abi.PutAway) c_int {
+     return done(argument);
+ }
+ 
++fn setRegionPriority(argument: *abi.RegionPriority) c_int {
++    if (argument.reserved != 0) return -E.INVAL;
++    if (argument.priority > abi.priority_pinned and argument.priority != abi.priority_query) return -E.INVAL;
++    if (!names.isValid(&argument.region)) return -E.INVAL;
++    const region = Region.find(&argument.region) orelse {
++        argument.previous = 0;
++        return failed(argument, .no_such_region);
++    };
++    const old: u32 = region.priority;
++    argument.previous = old;
++    if (argument.priority != abi.priority_query) {
++        const next: u8 = @intCast(argument.priority);
++        region.priority = next;
++        if (next < old) Away.clearAllPinned();
++    }
++    return done(argument);
++}
++
+ fn forgetLayer(argument: *abi.Forget) c_int {
+     const layer = Layer.find(&argument.layer) orelse return failed(argument, .no_such_layer);
+     if (layer.under != 0) return failed(argument, .layer_in_use);
+@@ -292,6 +311,8 @@ export fn virtax_control_ioctl(command: u32, argument: [*]u8) callconv(.c) c_int
+         abi.control.put_away => putAway(@ptrCast(@alignCast(argument))),
+         abi.control.held => Away.held(@ptrCast(@alignCast(argument))),
+         abi.control.merge => mergeLayers(@ptrCast(@alignCast(argument))),
++        abi.control.region_priority => @call(.never_inline, setRegionPriority, .{@as(*abi.RegionPriority, @ptrCast(@alignCast(argument)))}),
++        abi.control.away_stats => @call(.never_inline, Away.stats, .{@as(*abi.AwayStats, @ptrCast(@alignCast(argument)))}),
+         else => -E.NOTTY,
+     };
+     // What a forget, a region's removal or a failed merge gave up is freed with the

@@ -26,6 +26,9 @@ pub enum SysError {
         source: io::Error,
     },
 
+    #[error("ioctl {op} is not supported by loaded virtax_host.ko (ENOTTY)")]
+    Unsupported { op: &'static str },
+
     #[error("ioctl {op} failed: {source}")]
     Ioctl {
         op: &'static str,

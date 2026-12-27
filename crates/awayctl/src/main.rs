@@ -6,16 +6,19 @@ use anyhow::Result;
 use awayctl::attribution::{build_attribution, sort_regions};
 use awayctl::audit::run_audit;
 use awayctl::bytes::parse_bytes;
-use awayctl::cli::{Cli, Command};
+use awayctl::cli::{Cli, Command, PriorityArg};
 use awayctl::config::load_worker_config;
 use awayctl::metadata::load_held_json_or_empty;
 use awayctl::output::{
-    print_audit_human, print_json, print_keep_human, print_layers_human, print_status_human,
-    print_top_human, StatusOutput,
+    print_audit_human, print_json, print_keep_human, print_layers_human, print_priority_human,
+    print_status_human, print_top_human, StatusOutput,
 };
 use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
 use awayctl::watch::{resolve_initial_keep, run_watch, WatchConfig};
-use awayctl::{execute_keep, resolve_backing_file};
+use awayctl::{
+    execute_keep, execute_priority, resolve_backing_file, resolve_live_keep,
+    resolve_priority_target,
+};
 use awayctl_sys::{DeviceControl, VirtaxControl};
 use clap::Parser;
 
@@ -28,6 +31,34 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn run_priority_command(
+    target: &str,
+    held_json: &Path,
+    tier: PriorityArg,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let (meta, warning) = load_held_json_or_empty(held_json);
+    if let Some(w) = warning {
+        if target.starts_with("mch_") {
+            eprintln!("warning: {w}");
+        }
+    }
+    let (region, from_machine) = resolve_priority_target(target, &meta)?;
+    if !json_mode {
+        if let Some(mch) = from_machine {
+            eprintln!("resolved machine '{mch}' -> region '{region}'");
+        }
+    }
+    let control = DeviceControl::open_default()?;
+    let result = execute_priority(&control, &region, tier)?;
+    if json_mode {
+        print_json(&result)?;
+    } else {
+        print_priority_human(&result);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
@@ -52,9 +83,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     None
                 }
             };
+            let worker_keep = worker_put_away.as_ref().and_then(|c| c.keep_bytes);
+            let (_, keep_source, away_stats) = resolve_live_keep(&control, worker_keep)?;
             let status = StatusOutput {
                 abi_version: control.abi_version(),
                 held,
+                keep_source,
+                away_stats,
                 worker_put_away,
                 psi,
                 warnings,
@@ -140,14 +175,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             for w in warnings {
                 eprintln!("{w}");
             }
-            let previous_keep = worker_cfg.as_ref().and_then(|c| c.keep_bytes);
+            let cfg_keep = worker_cfg.as_ref().and_then(|c| c.keep_bytes);
             let backing_size = worker_cfg.as_ref().and_then(|c| c.size_bytes);
             let control = DeviceControl::open_default()?;
+            let (previous_keep, previous_keep_source, _) = resolve_live_keep(&control, cfg_keep)?;
             let result = execute_keep(
                 &control,
                 &backing_file,
                 requested_keep,
                 previous_keep,
+                previous_keep_source,
                 backing_size,
                 args.disable,
                 args.allow_zero,
@@ -159,6 +196,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+
+        Command::Priority(args) => {
+            run_priority_command(&args.region, &args.held_json, args.tier, args.json)
+        }
+
+        Command::Pin(args) => run_priority_command(
+            &args.region,
+            &args.held_json,
+            PriorityArg::Pinned,
+            args.json,
+        ),
 
         Command::Watch(args) => {
             let min_keep_bytes = parse_bytes(&args.min_keep)?;
@@ -173,6 +221,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 psi_high: args.psi_high,
                 psi_low: args.psi_low,
                 psi_metric: args.psi_metric,
+                thrash_high: args.thrash_high,
                 min_room_bytes,
                 cooldown: Duration::from_secs(args.cooldown),
                 interval: Duration::from_secs(args.interval),
@@ -187,20 +236,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             let explicit_initial = args.initial_keep.as_deref().map(parse_bytes).transpose()?;
             let worker_keep = worker_cfg.and_then(|c| c.keep_bytes);
+            let control = DeviceControl::open_default()?;
+            let (active_keep, _, _) = resolve_live_keep(&control, worker_keep)?;
             let initial_keep = resolve_initial_keep(
                 explicit_initial,
-                worker_keep,
+                active_keep,
                 min_keep_bytes,
                 max_keep_bytes,
             );
-            let sync_initial_keep = explicit_initial.is_some() || worker_keep != Some(initial_keep);
+            let sync_initial_keep = explicit_initial.is_some() || active_keep != Some(initial_keep);
             let restore_keep = if args.restore_on_exit {
-                worker_keep.or(Some(initial_keep))
+                active_keep.or(Some(initial_keep))
             } else {
                 None
             };
 
-            let control = DeviceControl::open_default()?;
             run_watch(
                 &control,
                 &backing_file,

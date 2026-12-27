@@ -1,30 +1,49 @@
 # awayctl
 
-**Tune Virtax's memory ceiling in microseconds, without draining the worker.**
+**Tune Virtax's memory ceiling in microseconds, and isolate latency-critical microVMs from noisy-neighbor eviction.**
 
-A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control`: the kernel atomically updates `keep` and kicks eviction in **95 us** (median **572 us** across all three Proof 1 calls), moving 1.00 GiB to SSD while every microVM stays running on the exact same VMM PID.
+A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch and `awayctl` also enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry, cutting a pinned VM's p99 latency under noisy-neighbor pressure from **4,401.86 us** down to **0.57 us** (**7,722x** lower, **0 B** evicted).
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
-<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, matching the demo video session): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json).</sub>
+<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, matching the demo video session): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json) and [results/proof_ab_kernel.json](results/proof_ab_kernel.json).</sub>
 
 **Demo video (2:38):** [Watch on YouTube](https://youtu.be/Ae5sB6dlCUs)
 
-Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). No kernel patches, no external daemons: just a standalone Rust CLI talking directly to stock `virtax_host.ko` (ABI 2+).
+Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
+
+## Dual-mode architecture
+
+`awayctl` detects kernel capabilities automatically at runtime via `AWAY_STATS(18)` (`features = 0x3`), so one binary covers both deployment modes:
+
+| Mode | Kernel module | What works |
+| :--- | :--- | :--- |
+| **Stock mode (zero changes)** | Unmodified `virtax_host.ko` `0.1.21` (`VIRTAX_ABI = 2`) | `status` (`keep_source: config`), `keep`, `top`, `layers`, `audit`, `watch` (PSI + swap-room hysteresis). |
+| **Patched mode (additive ABI v2)** | `virtax_host.ko` + [patches/0001-tiered-eviction-and-away-stats.patch](patches/0001-tiered-eviction-and-away-stats.patch) | Everything above, plus `pin`, `priority`, `PRIO` column in `top`, live kernel-backed `status`/`keep` (`keep_source: kernel`), `audit` `pinned_exceeds_keep` soft-ceiling warning, and `watch --thrash-high <pages/s>` driven by live `pages_brought_in` deltas. |
+
+The patch preserves `VIRTAX_ABI = 2`, so stock `virtax-worker` and `virtax-storage` binaries run with zero recompilation. It adds two ioctls (`REGION_PRIORITY = 17` and `AWAY_STATS = 18`) and four safety invariants inside `Away.zig`:
+
+1. **CoW-safe max-priority inheritance**: `effectivePriority(layer)` computes the maximum priority across all regions sharing a frozen layer under the existing `kernel.lock`. Unattached layers (`count == 0`) default to `bulk`; widely shared layers (`count > most_sharing`) are treated as non-evictable `pinned`.
+2. **Tiered clock sweep with 1-wrap short-circuit**: Eviction sweeps `bulk -> normal -> high` and skips `pinned`, breaking out after a single wrap when a tier is empty so hot pinned memory never stalls reclaim.
+3. **`.all_pinned` soft-ceiling anti-deadlock**: When pinned memory exceeds `keep`, `makeRoom()`, `virtax_away_work()`, and `roomWithin()` return/handle `.all_pinned` cleanly instead of deadlocking or hitting 2000 ms stalls.
+4. **Lock-free monotonic atomic telemetry**: Fault, eviction, bring-in, and per-tier pass counters (`pages_evicted`, `pages_brought_in`, `bring_faults`, `evict_skips_pinned`, `evict_passes_bulk`, `evict_passes_normal`, `evict_passes_high`) are updated with lock-free monotonic atomics and exposed via `AWAY_STATS(18)`.
+
+## Core capabilities
 
 - **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`95 us`, `572 us`, and `3720 us` in [results/proof.json](results/proof.json)). Rejects `keep < 4096 B` (which `virtax_host.ko` truncates to 0 pages) unless `--allow-zero` is passed, parses `K`/`M`/`G`/`T` as binary IEC units matching Virtax (`4G` = 4 GiB), and accepts both integer bytes and size strings (`"512MiB"`, `"4GiB"`) in `worker.toml`.
-- **Per-VM and shared snapshot accounting (`top`, `layers`)**: `vx node get` only reports host-wide totals. `awayctl` joins `REGIONS(16)` and `HOLDS(8)` with `/var/lib/virtax/worker/held.json` (`own` + `under[]`) to separate private per-VM bytes from shared frozen `Point` layers, reconciling to **0 B** delta against `HELD(12)`.
-- **Pre-upgrade drain gate (`audit --drain-check`)**: Matches `virtax-install up`'s module-swap gate (`put_away == 0`, `regions == 0`, `layers == 0`). Lists every active region, swapped page holder, orphan region, and deep layer chain, exiting `2` when blocked and `0` when clean.
-- **Bounded auto-tuning (`watch`)**: Syncs `--initial-keep` to the kernel on startup (`init`), reads `/proc/pressure/memory` (PSI) and `HELD(12)` swap room, steps `keep` inside `--min-keep`/`--max-keep` bounds with deadband and cooldown timers, and optionally restores `worker.toml`'s ceiling on exit (`--restore-on-exit`).
+- **Per-region eviction tiers (`pin`, `priority`)**: Sets or queries `bulk`, `normal`, `high`, `pinned`, or `query` on either a kernel region name (`region-1`) or a Virtax machine ID (`mch_*`, auto-resolved via `held.json`). `awayctl pin <mch_* | region-*>` is a shorthand alias for `awayctl priority <target> pinned`.
+- **Per-VM and shared snapshot accounting (`top`, `layers`)**: `vx node get` only reports host-wide totals. `awayctl` joins `REGIONS(16)` and `HOLDS(8)` with `/var/lib/virtax/worker/held.json` (`own` + `under[]`) to separate private per-VM bytes from shared frozen `Point` layers, reconciling to **0 B** delta against `HELD(12)`. On patched kernels, `top` adds a `PRIO` column showing each region's active eviction tier.
+- **Pre-upgrade drain gate (`audit --drain-check`)**: Matches `virtax-install up`'s module-swap gate (`put_away == 0`, `regions == 0`, `layers == 0`). Lists every active region, swapped page holder, orphan region, and deep layer chain, exiting `2` when blocked and `0` when clean. On patched kernels, `audit` also emits a `pinned_exceeds_keep` soft-ceiling warning when pinned memory exceeds the live `keep` target.
+- **Bounded auto-tuning (`watch`)**: Seeds its starting ceiling from live kernel `keep` (`AWAY_STATS(18)`) when available or falls back to `worker.toml` / `--initial-keep`. Reads `/proc/pressure/memory` (PSI), `HELD(12)` swap room, and (on patched kernels) live `pages_brought_in` deltas for `--thrash-high <pages/s>` upward relaxation. Steps `keep` inside `--min-keep`/`--max-keep` bounds with deadband and cooldown timers, and optionally restores the prior ceiling on exit (`--restore-on-exit`).
 
-## Why it doesn't break the host
+## Guardrails
 
 Touching a live hypervisor kernel module requires strict guardrails. `awayctl` enforces four of them by design:
 
-- **Exact backing-file path & `NO_LIMIT` semantics**: `Away.zig` checks byte-for-byte path equality on `PUT_AWAY(11)`, and there is no getter ioctl. Passing a mismatched path while idle silently reopens the file; passing an empty path disables `put_away` only when `keep` is `u64::MAX` (`no_limit`). `awayctl` reads `[own.put_away].file` directly from `/etc/virtax/worker.toml` by default, rejects `--disable` if combined with `<size>` or `--backing-file`, sends `u64::MAX` on `--disable`, and renders `u64::MAX` responses as `unlimited` (`null` in JSON).
+- **Exact backing-file path & `NO_LIMIT` semantics**: `Away.zig` checks byte-for-byte path equality on `PUT_AWAY(11)`. Passing a mismatched path while idle silently reopens the file; passing an empty path disables `put_away` only when `keep` is `u64::MAX` (`no_limit`). `awayctl` reads `[own.put_away].file` directly from `/etc/virtax/worker.toml` by default, rejects `--disable` if combined with `<size>` or `--backing-file`, sends `u64::MAX` on `--disable`, and renders `u64::MAX` responses as `unlimited` (`null` in JSON).
 - **`WRITTEN(6)` is never compiled in**: Virtax's `WRITTEN(6)` (`0x7806`) ioctl clears dirty marks and write-protects pages, which breaks live migration. It is completely absent from `awayctl-sys` and guarded by a unit test.
 - **No silent truncation on large layers**: Live testing showed `HOLDS(8)` returns `-ENOSPC` while copying the exact required run count into `req.count`. `awayctl-sys` resizes the `AbiPages` buffer directly to `req.count` on the first retry (with a 4x fallback up to 1,048,576 entries) and queries `REGIONS(16)` in 4,096-entry pages (matching `control.zig`'s `most_listed = 4096`).
-- **Compile-time ABI layout checks**: Every `#[repr(C)]` struct carries `size_of` assertions matching `/usr/src/virtax-host-0.1.21/host.c`, and page-to-byte conversion (`AbiListed.held` / `away` in 4 KiB pages vs `HELD` / `HOLDS` / `PUT_AWAY` in bytes) is isolated inside `awayctl-sys`.
+- **Compile-time ABI layout checks**: Every `#[repr(C)]` struct carries `size_of` assertions matching `/usr/src/virtax-host-0.1.21/host.c` and the patched ABI v2 header, and page-to-byte conversion (`AbiListed.held` / `away` in 4 KiB pages vs `HELD` / `HOLDS` / `PUT_AWAY` / `AWAY_STATS` in bytes) is isolated inside `awayctl-sys`.
 
 ## Architecture
 
@@ -44,33 +63,42 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
          |                       |                         |
          v                       |                         v
 /dev/virtax-control              |               /proc/pressure/memory
-(stock virtax_host.ko,           |               (some / full PSI)
- requires ABI >= 2)              +--> /etc/virtax/worker.toml
+(stock or patched                |               (some / full PSI)
+ virtax_host.ko, ABI 2)          +--> /etc/virtax/worker.toml
   HOLDS(8)                       |      (exact backing-file path)
   PUT_AWAY(11)                   +--> /var/lib/virtax/worker/held.json
   HELD(12)                              (region -> own + under[] stack)
   REGIONS(16)
+  REGION_PRIORITY(17)*  (*patched)
+  AWAY_STATS(18)*       (*patched)
 ```
 
-| ioctl | Code | Struct Size | Units | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `HOLDS(8)` | `0xC060_7808` | 96 B (`AbiHolds`), 16 B (`AbiPages`) | bytes | Physical page runs held by a named layer |
-| `PUT_AWAY(11)` | `0xD020_780B` | 4128 B (`AbiPutAway`) | bytes | Backing-file path and live `keep` ceiling |
-| `HELD(12)` | `0xC028_780C` | 40 B (`AbiHeld`) | bytes | Node-wide `in_memory`, `put_away`, `room`, and counts |
-| `REGIONS(16)` | `0xC028_7810` | 40 B (`AbiRegions`), 224 B (`AbiListed`) | `size`: B; `held`/`away`: 4 KiB pages | Paginated list of active kernel regions |
+| ioctl | Code | Struct Size | Units | Mode | Purpose |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `HOLDS(8)` | `0xC060_7808` | 96 B (`AbiHolds`), 16 B (`AbiPages`) | bytes | Stock + Patched | Physical page runs held by a named layer |
+| `PUT_AWAY(11)` | `0xD020_780B` | 4128 B (`AbiPutAway`) | bytes | Stock + Patched | Backing-file path and live `keep` ceiling |
+| `HELD(12)` | `0xC028_780C` | 40 B (`AbiHeld`) | bytes | Stock + Patched | Node-wide `in_memory`, `put_away`, `room`, and counts |
+| `REGIONS(16)` | `0xC028_7810` | 40 B (`AbiRegions`), 224 B (`AbiListed`) | `size`: B; `held`/`away`: 4 KiB pages | Stock + Patched | Paginated list of active kernel regions |
+| `REGION_PRIORITY(17)` | `0xC050_7811` | 80 B (`AbiRegionPriority`) | enum (`0..=3`, `u32::MAX`) | Patched (`features = 0x3`) | Set or query per-region eviction tier |
+| `AWAY_STATS(18)` | `0xC068_7812` | 104 B (`AbiAwayStats`) | bytes + monotonic page/event counters | Patched (`features = 0x3`) | Live `keep_bytes`, memory totals, thrash & tier counters |
 
 ```text
 .
 ├── Cargo.toml
-├── .github/workflows/ci.yml  # fmt, clippy, unit tests, and release build CI
+├── .github/workflows/ci.yml              # fmt, clippy, unit tests, release build, patch-verify on v0.1.21
 ├── crates/
-│   ├── awayctl-sys/          # ABI 2 ioctl client, layout assertions, MockControl
-│   └── awayctl/              # CLI, held.json CoW attribution, drain audit, watch loop
+│   ├── awayctl-sys/                      # ABI 2 ioctl client, layout assertions, MockControl
+│   └── awayctl/                          # CLI, held.json CoW attribution, priority/pin, drain audit, watch loop
+├── patches/
+│   ├── README.md                         # Patch build, live swap, integration test, and rollback guide
+│   └── 0001-tiered-eviction-and-away-stats.patch
 ├── bench/
-│   └── prove.sh              # Automated 3-proof live test harness
-├── docs/assets/              # Rendered human-mode CLI captures from the live demo session
+│   ├── prove.sh                          # Automated 3-proof live harness (stock ABI v2)
+│   └── prove_noisy_neighbor.sh           # Automated A/B noisy-neighbor harness (stock vs patched)
+├── docs/assets/                          # Rendered human-mode CLI captures from the live demo session
 └── results/
-    └── proof.json            # Full raw JSON output from bench/prove.sh on Virtax 0.1.21
+    ├── proof.json                        # Raw JSON output from bench/prove.sh on Virtax 0.1.21
+    └── proof_ab_kernel.json              # Raw JSON output from bench/prove_noisy_neighbor.sh
 ```
 
 ## Install & quick start
@@ -81,6 +109,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 - `put_away` configured on the worker (`/etc/virtax/worker.toml`)
 - `sudo` / root access (required to open `/dev/virtax-control`)
 - Rust toolchain (edition 2021; `cargo` + `rustc`)
+- Optional for patched mode: kernel headers matching `uname -r` and `zig 0.17.1` (see [patches/README.md](patches/README.md))
 
 ### Clone, build & install
 
@@ -97,10 +126,10 @@ sudo install -m 755 target/release/awayctl /usr/local/bin/awayctl
 # 1. Confirm host module ABI >= 2
 cat /sys/module/virtax_host/parameters/abi
 
-# 2. Check node-wide memory, put_away room, worker.toml config, and PSI
+# 2. Check node-wide memory, live keep (kernel or config source), and PSI
 sudo awayctl status --json
 
-# 3. Inspect per-VM RAM vs SSD swap and shared Point layers
+# 3. Inspect per-VM RAM vs SSD swap, PRIO tier (when patched), and shared Point layers
 sudo awayctl top --sort total
 sudo awayctl layers --shared-only
 
@@ -110,37 +139,80 @@ sudo awayctl audit --drain-check --warn-layers 8
 # 5. Adjust the live keep ceiling without draining the worker or restarting VMs
 sudo awayctl keep 256MiB
 
-# 6. Run closed-loop PSI and swap-room hysteresis control (dry-run first)
+# 6. Pin a latency-critical VM and demote a noisy neighbor (patched virtax_host.ko)
+sudo awayctl pin mch_1b50c4694a58c7c64dac
+sudo awayctl priority mch_2736431bd92c242f6ba6 bulk
+sudo awayctl priority region-1 query
+
+# 7. Run closed-loop PSI, swap-room, and optional thrash hysteresis (dry-run first)
 sudo awayctl watch \
   --min-keep 256MiB --max-keep 4GiB --initial-keep 768MiB \
   --step 128MiB --psi-high 5.0 --psi-low 0.5 \
+  --thrash-high 500 \
   --min-room 256MiB --cooldown 2 --interval 1 --dry-run --json
 ```
 
-### Run offline tests (no Virtax host required)
+### Build & load the additive `virtax_host.ko` patch (optional)
+
+Follow [patches/README.md](patches/README.md) to apply `patches/0001-tiered-eviction-and-away-stats.patch` onto `boxd-sh/virtax` tag `v0.1.21`, run the 24 module lib tests and 6 live kernel integration tests, swap the module safely after `awayctl audit --drain-check`, and roll back cleanly at any time.
+
+### Run tests & CI verification
 
 ```bash
 cargo test --workspace
 ```
 
-All **43 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, audit exit codes, PSI validation, and `watch` 4 KiB page-alignment + hysteresis (`full` and `some` PSI metrics).
+Test coverage across the workspace and kernel patch:
+
+- **69 Rust workspace tests** (`46` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, and `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`.
+- **24 kernel module lib tests** (`worker/kernel` `cargo test --lib`) verifying ELF ioctl signatures and struct sizes.
+- **6 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`) run as root against the loaded patched module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, and `region_priority_invalid_args_rejected`.
+- **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`) and `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.21`, runs `git apply --check` + `git apply` + `git diff --check`, and validates `results/proof_ab_kernel.json` assertions).
 
 ## Commands
 
 Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virtax-control` is root-only.
 
-| Command | What it does |
-| :--- | :--- |
-| `status` | Host-wide `HELD(12)` counters, `worker.toml` `put_away` config, and `/proc/pressure/memory` PSI. |
-| `top` | Per-VM and per-region RAM (`held`), SSD (`away`), unique bytes, shared CoW bytes, and proportional share reconciled against `HELD(12)`. |
-| `layers` | Deduplicated `HOLDS(8)` physical runs per layer, cross-region `refcount`, and `shared` vs `unique` classification. |
-| `audit` | Checks active live regions, active swap holders, global `put_away > 0`, orphan regions/layers, and deep layer chains. With `--drain-check`, exits `2` on blockers and `0` only when `put_away == 0 && regions == 0 && layers == 0`. |
-| `keep <size>` | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Refuses `0` unless `--allow-zero` is passed; use `--disable` to pass an empty path + `NO_LIMIT` (`u64::MAX`). |
-| `watch` | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-metric full\|some`, `--psi-high`, `--psi-low`, `--min-room`, `--cooldown`, `--restore-on-exit`, `--dry-run`, `--log-file`). |
+| Command | Mode | What it does |
+| :--- | :--- | :--- |
+| `status` | Stock + Patched | Host-wide `HELD(12)` counters, `worker.toml` `put_away` config, `keep_source` (`kernel` or `config`), `AWAY_STATS(18)` telemetry when available, and `/proc/pressure/memory` PSI. |
+| `top` | Stock + Patched | Per-VM and per-region RAM (`held`), SSD (`away`), unique bytes, shared CoW bytes, proportional share reconciled against `HELD(12)`, and `PRIO` column when patched. |
+| `layers` | Stock + Patched | Deduplicated `HOLDS(8)` physical runs per layer, cross-region `refcount`, and `shared` vs `unique` classification. |
+| `audit` | Stock + Patched | Checks active live regions, active swap holders, global `put_away > 0`, orphan regions/layers, deep layer chains, and (when patched) `pinned_exceeds_keep`. With `--drain-check`, exits `2` on blockers and `0` only when `put_away == 0 && regions == 0 && layers == 0`. |
+| `keep <size>` | Stock + Patched | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Refuses `< 4 KiB` unless `--allow-zero` is passed; use `--disable` to pass an empty path + `NO_LIMIT` (`u64::MAX`). |
+| `priority <target> <tier>` | Patched | Sets or queries a region's eviction tier (`bulk`, `normal`, `high`, `pinned`, or `query`). Accepts either `region-*` or `mch_*` (auto-resolved via `held.json`). |
+| `pin <target>` | Patched | Shorthand alias for `awayctl priority <target> pinned`. |
+| `watch` | Stock + Patched | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-metric full\|some`, `--psi-high`, `--psi-low`, `--thrash-high`, `--min-room`, `--cooldown`, `--restore-on-exit`, `--dry-run`, `--log-file`). |
 
-## Proof, not promises
+## Live proof
 
-Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`. The full raw output is committed in [results/proof.json](results/proof.json).
+### A/B noisy-neighbor isolation (`results/proof_ab_kernel.json`)
+
+![Human-mode CLI output of awayctl pin, priority bulk, top PRIO column, and kernel-backed status captured live on Virtax 0.1.21](docs/assets/terminal-priority.png)
+
+<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> with the patched <code>virtax_host.ko</code> loaded (<code>features=0x3</code>, <code>keep src: kernel</code>): <code>awayctl pin</code> and <code>awayctl priority ... bulk</code> auto-resolving <code>mch_*</code> IDs via <code>held.json</code>, <code>awayctl top</code> displaying the live <code>PRIO</code> column with <code>delta=0 B</code>, and <code>awayctl status</code> reporting live kernel telemetry.</sub>
+
+Measured live by [bench/prove_noisy_neighbor.sh](bench/prove_noisy_neighbor.sh) with `keep = 256 MiB`, pitting a 512 MiB latency-critical probe (**VM-A**) against a 1.5 GiB noisy neighbor (**VM-B**), with 2,000 latency samples per phase:
+
+| Metric | Stock `virtax_host.ko` (`keep_source: config`) | Patched `virtax_host.ko` (`VM-A=pinned`, `VM-B=bulk`, `keep_source: kernel`) |
+| :--- | :--- | :--- |
+| **VM-A peak evicted (`away`)** | `607.6 MiB` (`637,091,840 B`) | **`0 B`** |
+| **VM-A p50 latency (baseline -> pressure)** | `0.36 -> 104.11 us` | **`0.35 -> 0.35 us`** |
+| **VM-A p99 latency (baseline -> pressure)** | `0.60 -> 4,401.86 us` (`7,336x`) | **`0.55 -> 0.57 us`** (**`7,722x` lower than stock**) |
+| **VM-A max latency under pressure** | `21.53 ms` (`21,533.53 us`) | **`33.76 us`** |
+| **VM-B peak evicted (`away`)** | `851.3 MiB` (`892,600,320 B`) | `123.5 MiB` (`129,482,752 B`) |
+| **`evict_skips_pinned` delta** | N/A | **`34,347`** |
+| **`features` / `dmesg_clean`** | N/A / `true` | **`0x3` / `true`** |
+
+All 8 assertions in [results/proof_ab_kernel.json](results/proof_ab_kernel.json) passed (`all_assertions_passed: true`, `dmesg_clean: true`). Reproduce on any host with the patched module built:
+
+```bash
+bash bench/prove_noisy_neighbor.sh
+```
+
+### Stock ABI v2 proofs (`results/proof.json`)
+
+Measured live on Virtax `0.1.21` (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file) by running `bash bench/prove.sh`. The full raw output is committed in [results/proof.json](results/proof.json).
 
 ![Human-mode CLI output of awayctl watch hysteresis and live eviction captured on Virtax 0.1.21](docs/assets/terminal-watch.png)
 
@@ -162,7 +234,7 @@ Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux
 
 </details>
 
-To run the full live proof harness yourself (requires `vx`, a running `virtax-worker`, and `VIRTAX_API_KEY`):
+To run the stock ABI v2 proof harness yourself (requires `vx`, a running `virtax-worker`, and `VIRTAX_API_KEY`):
 
 ```bash
 bash bench/prove.sh
@@ -170,14 +242,10 @@ bash bench/prove.sh
 
 `prove.sh` spins up temporary Alpine microVMs and a Point, runs Proofs 1 to 3, writes `results/proof.json`, restores `keep` to `4GiB`, removes all temporary VMs and disks, and verifies `audit --drain-check` exits `0`.
 
-## What was built for the hackathon
-
-Everything in this repository was written from scratch for the virtax holiday hackathon (`crates/awayctl-sys`, `crates/awayctl`, and `bench/prove.sh`). Unlike read-only telemetry tools, `awayctl` focuses on active zero-drain `PUT_AWAY(11)` control (`keep` and `watch`), deduplicated `HOLDS(8)` CoW attribution reconciled against `HELD(12)`, and deterministic pre-drain gating.
-
 ## Known limits
 
-- **Live `keep` is ephemeral**: `awayctl keep` updates kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the change.
-- **Single-writer `watch` state**: `virtax_host.ko` has no getter ioctl for the active `keep` ceiling, so `awayctl watch` tracks its own `keep` state in memory and `--restore-on-exit` restores the ceiling from `/etc/virtax/worker.toml` (falling back to `--max-keep` at startup if neither `--initial-keep` nor `worker.toml` specifies `keep`). Do not run manual `awayctl keep` updates concurrently with `awayctl watch`, and restart `watch` if `virtax-worker` restarts.
+- **Missing kernel `keep` getter & single-writer `watch` state (stock ABI v2 only)**: Unmodified `virtax_host.ko` has no getter ioctl for the active `keep` ceiling, so on stock kernels `status` reports `keep_source: config` from `/etc/virtax/worker.toml`, and `watch` tracks its own `keep` state in memory (do not run manual `awayctl keep` updates concurrently with `watch`). **Resolved on patched `virtax_host.ko`**, where `AWAY_STATS(18)` exposes live kernel `keep_bytes` (`keep_source: kernel`).
+- **Live `keep` and priority tiers are ephemeral**: `awayctl keep`, `pin`, and `priority` update kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the ceiling.
 - **Root required**: `/dev/virtax-control` is owned by `root:root` (`0600`).
 - **Writeback lock contention**: Under heavy concurrent page faults or active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (`572-3720 us` during active writeback in Proof 1) compared to `7-95 us` uncontended in [results/proof.json](results/proof.json).
 - **Room-floor guard under near-zero swap room**: Critical low-room guards (`room < min_room / 2`) are verified by offline unit tests rather than intentionally exhausting the host's 4 GiB swap file.
