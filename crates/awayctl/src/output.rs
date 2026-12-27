@@ -22,6 +22,8 @@ pub struct KeepOutput {
     pub file: String,
     pub disabled: bool,
     pub previous_keep_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backing_size_bytes: Option<u64>,
     pub requested_keep_bytes: Option<u64>,
     pub keeping_bytes: Option<u64>,
     pub room_bytes: u64,
@@ -250,6 +252,11 @@ pub fn print_keep_human(res: &KeepOutput) {
         println!("To persist across virtax-worker restarts, set in cluster.toml:");
         println!("  [worker.put_away]");
         println!("  file = {:?}", res.file);
+        if let Some(size_bytes) = res.backing_size_bytes {
+            println!("  size = \"{}\"", format_bytes_exact(size_bytes));
+        } else {
+            println!("  size = \"<backing-file-size>\"");
+        }
         println!("  keep = \"{}\"", format_bytes_exact(req_bytes));
     }
 }

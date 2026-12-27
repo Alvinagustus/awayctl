@@ -349,13 +349,17 @@ set -e
 
 echo "[proof2] audit --drain-check exit=$AUDIT_EXIT"
 
-echo "[proof3] running closed-loop awayctl watch (20s) with live relax -> PSI pressure tighten -> cooldown..."
+echo "[proof3] warming hot VMs back into host RAM before closed-loop watch..."
 sudo "$AWAYCTL" keep 768MiB --json >/dev/null
-sleep 1
+vx machine exec --no-terminal "$M_HOT1" -- /bin/sh -c "cat /mnt/ram/fill >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+vx machine exec --no-terminal "$M_HOT2" -- /bin/sh -c "cat /mnt/ram/fill >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+sleep 2
+
+echo "[proof3] running closed-loop awayctl watch (24s) with live relax -> PSI pressure tighten -> eviction -> cooldown..."
 set +e
-sudo timeout -s INT 20 "$AWAYCTL" watch \
+sudo timeout -s INT 24 "$AWAYCTL" watch \
   --initial-keep 768MiB \
-  --min-keep 256MiB \
+  --min-keep 128MiB \
   --max-keep 4GiB \
   --step 128MiB \
   --psi-metric some \
@@ -372,7 +376,7 @@ sleep 3
 sudo systemd-run --scope -p MemoryHigh=4M -p MemoryMax=16M -- python3 -c '
 import os, sys, time
 p = sys.argv[1]
-end = time.time() + 5.0
+end = time.time() + 8.0
 buf = bytearray(6 * 1024 * 1024)
 try:
     with open(p, "wb") as f:
@@ -488,7 +492,28 @@ relax_count = action_counts.get("relax", 0)
 tighten_count = action_counts.get("tighten", 0)
 transition_count = relax_count + tighten_count
 cooldown_count = action_counts.get("cooldown", 0)
-proof3_pass = tighten_count >= 1 and relax_count >= 1 and cooldown_count >= 1
+first_tighten_idx = next((i for i, e in enumerate(watch_events) if e.get("action") == "tighten"), None)
+if first_tighten_idx is not None:
+    pre_tighten_in_mem = max(e.get("in_memory_bytes", 0) for e in watch_events[: first_tighten_idx + 1])
+    post_tighten_in_mem = min(e.get("in_memory_bytes", 0) for e in watch_events[first_tighten_idx:])
+    pre_tighten_away = min(e.get("put_away_bytes", 0) for e in watch_events[: first_tighten_idx + 1])
+    post_tighten_away = max(e.get("put_away_bytes", 0) for e in watch_events[first_tighten_idx:])
+    evicted_during_tighten_bytes = max(0, post_tighten_away - pre_tighten_away)
+    in_memory_drop_during_tighten_bytes = max(0, pre_tighten_in_mem - post_tighten_in_mem)
+else:
+    pre_tighten_in_mem = 0
+    post_tighten_in_mem = 0
+    pre_tighten_away = 0
+    post_tighten_away = 0
+    evicted_during_tighten_bytes = 0
+    in_memory_drop_during_tighten_bytes = 0
+proof3_pass = (
+    tighten_count >= 1
+    and relax_count >= 1
+    and cooldown_count >= 1
+    and evicted_during_tighten_bytes > 0
+    and in_memory_drop_during_tighten_bytes > 0
+)
 
 result = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -557,12 +582,19 @@ result = {
         "pass": proof3_pass,
         "exit_code": watch_exit,
         "initial_keep_bytes": 768 * 1024 * 1024,
+        "min_keep_bytes": 128 * 1024 * 1024,
         "psi_metric": "some",
         "event_count": len(watch_events),
         "tighten_count": tighten_count,
         "relax_count": relax_count,
         "transition_count": transition_count,
         "cooldown_count": cooldown_count,
+        "pre_tighten_in_memory_peak_bytes": pre_tighten_in_mem,
+        "post_tighten_in_memory_min_bytes": post_tighten_in_mem,
+        "in_memory_drop_during_tighten_bytes": in_memory_drop_during_tighten_bytes,
+        "pre_tighten_put_away_min_bytes": pre_tighten_away,
+        "post_tighten_put_away_max_bytes": post_tighten_away,
+        "evicted_during_tighten_bytes": evicted_during_tighten_bytes,
         "action_counts": action_counts,
         "events": watch_events,
     },
@@ -589,6 +621,8 @@ print(json.dumps({
     "audit_exit": audit_exit,
     "watch_event_count": len(watch_events),
     "watch_actions": action_counts,
+    "evicted_during_tighten_bytes": evicted_during_tighten_bytes,
+    "in_memory_drop_during_tighten_bytes": in_memory_drop_during_tighten_bytes,
 }, indent=2))
 
 if not (proof1_pass and proof2_pass and proof3_pass):

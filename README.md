@@ -2,17 +2,17 @@
 
 **Tune Virtax's memory ceiling in microseconds, without draining the worker.**
 
-A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control`: the kernel atomically updates `keep` and kicks eviction in **59 us** (median **33 us** across all three Proof 1 calls), moving 1.07 GiB to SSD while every microVM stays running on the exact same VMM PID.
+A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control`: the kernel atomically updates `keep` and kicks eviction in **95 us** (median **572 us** across all three Proof 1 calls), moving 1.00 GiB to SSD while every microVM stays running on the exact same VMM PID.
 
 ![Live terminal output of awayctl keep 256MiB and awayctl top on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
-<sub>Verbatim CLI output rendered from [results/proof.json](results/proof.json) on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 59 us with zero VM restarts, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>.</sub>
+<sub>Verbatim CLI output rendered from [results/proof.json](results/proof.json) on Virtax 0.1.21 (Linux 6.18.0-boxd6, 4 vCPU, 16 GiB RAM, 4 GiB SSD backing file): dropping <code>keep</code> from 4.00 GiB to 256 MiB completes in 95 us with zero VM restarts (including the full <code>cluster.toml</code> snippet with <code>size</code>), and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>.</sub>
 
 **Demo video (2:34):** [Watch on YouTube](https://youtu.be/zVQCIzUI_Sw)
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). No kernel patches, no external daemons: just a standalone Rust CLI talking directly to stock `virtax_host.ko` (ABI 2+).
 
-- **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`59 us`, `33 us`, and `31 us` in [results/proof.json](results/proof.json)). Rejects `keep < 4096 B` (which `virtax_host.ko` truncates to 0 pages) unless `--allow-zero` is passed, and parses `K`/`M`/`G`/`T` as binary IEC units matching Virtax (`4G` = 4 GiB).
+- **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`95 us`, `572 us`, and `3720 us` in [results/proof.json](results/proof.json)). Rejects `keep < 4096 B` (which `virtax_host.ko` truncates to 0 pages) unless `--allow-zero` is passed, parses `K`/`M`/`G`/`T` as binary IEC units matching Virtax (`4G` = 4 GiB), and accepts both integer bytes and size strings (`"512MiB"`, `"4GiB"`) in `worker.toml`.
 - **Per-VM and shared snapshot accounting (`top`, `layers`)**: `vx node get` only reports host-wide totals. `awayctl` joins `REGIONS(16)` and `HOLDS(8)` with `/var/lib/virtax/worker/held.json` (`own` + `under[]`) to separate private per-VM bytes from shared frozen `Point` layers, reconciling to **0 B** delta against `HELD(12)`.
 - **Pre-upgrade drain gate (`audit --drain-check`)**: Matches `virtax-install up`'s module-swap gate (`put_away == 0`, `regions == 0`, `layers == 0`). Lists every active region, swapped page holder, orphan region, and deep layer chain, exiting `2` when blocked and `0` when clean.
 - **Bounded auto-tuning (`watch`)**: Syncs `--initial-keep` to the kernel on startup (`init`), reads `/proc/pressure/memory` (PSI) and `HELD(12)` swap room, steps `keep` inside `--min-keep`/`--max-keep` bounds with deadband and cooldown timers, and optionally restores `worker.toml`'s ceiling on exit (`--restore-on-exit`).
@@ -123,7 +123,7 @@ sudo awayctl watch \
 cargo test --workspace
 ```
 
-All **41 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, audit exit codes, PSI validation, and `watch` 4 KiB page-alignment + hysteresis (`full` and `some` PSI metrics).
+All **43 unit tests** run offline against `MockControl`, covering ABI struct sizes, ioctl constants, the `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, audit exit codes, PSI validation, and `watch` 4 KiB page-alignment + hysteresis (`full` and `some` PSI metrics).
 
 ## Commands
 
@@ -144,21 +144,21 @@ Everything below was measured live on a Virtax `0.1.21` host (`full-fern`, Linux
 
 ![Live terminal trace of awayctl watch hysteresis loop on Virtax 0.1.21](docs/assets/terminal-watch.png)
 
-<sub>Verbatim <code>awayctl watch</code> transition lines from Proof 3 in [results/proof.json](results/proof.json): <code>INIT</code> (39 us), <code>COOLDOWN</code>, <code>RELAX</code> (9 us), 5x <code>TIGHTEN</code> (6-30 us under <code>psi_some_avg10</code> up to 4.76), <code>HOLD</code> at 256 MiB, and <code>RESTORE</code> (14 us back to 4.00 GiB on <code>SIGINT</code>/<code>SIGTERM</code>).</sub>
+<sub>Verbatim <code>awayctl watch</code> transition lines from Proof 3 in [results/proof.json](results/proof.json): <code>INIT</code> (7 us), <code>COOLDOWN</code>, <code>RELAX</code> (7 us), 6x <code>TIGHTEN</code> (7-8 us under <code>psi_some_avg10</code> up to 19.00, dropping <code>in_memory</code> from 268.53 MiB to 112.45 MiB and evicting 156.15 MiB to SSD), <code>HOLD</code> at 128 MiB, and <code>RESTORE</code> (8 us back to 4.00 GiB on <code>SIGINT</code>/<code>SIGTERM</code>).</sub>
 
 | Proof | Result | Measured on live Virtax `0.1.21` ([results/proof.json](results/proof.json)) |
 | :--- | :--- | :--- |
-| **1. Zero-drain `keep`** | PASS | `59 us` (`4 GiB -> 256 MiB`), `33 us` (`128 MiB` while 1.07 GiB swapped), `31 us` (`4 GiB` relax); median `33 us`, 0 restarts, 0 `-EBUSY`, 6/6 VMM PIDs unchanged, heartbeats advancing |
-| **2. CoW attribution & drain audit** | PASS | `638.09 MiB` shared frozen Point layer (`refcount: 2`) + `1.96 GiB` unique = `2.58 GiB` (**0 B** delta vs `HELD(12)`, 0 region drift); `audit --drain-check` exited `2` (11 blockers), then `0` after cleanup |
-| **3. `watch` hysteresis** | PASS | 21 JSONL events in 20 s (`--psi-metric some --restore-on-exit`): 1 `init` (`39 us`, followed by 1 s interval + 2 s cooldown), 1 `relax` (`9 us`), 5 `tighten` (`6-30 us` under `psi_some_avg10` up to `4.76`), 7 `cooldown` skips, 6 `hold` ticks at `256 MiB`, and 1 `restore` (`14 us` back to `4 GiB`) |
+| **1. Zero-drain `keep`** | PASS | `95 us` (`4 GiB -> 256 MiB`), `572 us` (`128 MiB` while 1.00 GiB swapped), `3720 us` (`4 GiB` relax); median `572 us`, 0 restarts, 0 `-EBUSY`, 6/6 VMM PIDs unchanged, heartbeats advancing |
+| **2. CoW attribution & drain audit** | PASS | `681.41 MiB` shared frozen Point layer (`refcount: 2`) + `1.87 GiB` unique = `2.54 GiB` (**0 B** delta vs `HELD(12)`, 0 region drift); `audit --drain-check` exited `2` (11 blockers), then `0` after cleanup |
+| **3. `watch` hysteresis & eviction** | PASS | 25 JSONL events in 24 s (`--min-keep 128MiB --psi-metric some --restore-on-exit`): 1 `init` (`7 us`), 1 `relax` (`7 us`), 6 `tighten` (`7-8 us`, `psi_some_avg10` up to `19.00`, evicting **156.15 MiB** to SSD as `in_memory` dropped `268.53 -> 112.45 MiB`), 8 `cooldown`, 8 `hold` at `128 MiB`, and 1 `restore` (`8 us` back to `4 GiB`) |
 
 <details>
 <summary>Raw output details from <code>results/proof.json</code></summary>
 
-- **MicroVMs**: `prove-hot-1` (`mch_7918a46eb4b79157d1d6`), `prove-hot-2` (`mch_c3a7d3be3bca74fceabb`), `prove-cold-1` (`mch_bf06c43afe40fc175a4a`), `prove-cold-2` (`mch_cc00ff85cea652497d7b`), `prove-sib-1` (`mch_eaf424e3fa9809bb6541`).
-- **Proof 1**: VMM PIDs stayed identical (`19687`, `20912`, `20953`, `20995`, `21035`, `4763`). Heartbeats advanced `prove-hot-1: 6 -> 15` and `prove-hot-2: 3 -> 10`. `put_away` moved `0 B -> 1,149,239,296 B (1.07 GiB) -> 2,002,374,656 B (1.86 GiB) -> 1,974,587,392 B (1.84 GiB)`. Latencies: `[59, 33, 31]` us (median `33 us`, max `59 us`).
-- **Proof 2**: Point `pnt_7ea2d0efbf1dcd6ee61c`. Shared layer `mch_bf06c43afe40fc175a4a.18f4f1c70873c3e4` held `669,089,792 B` across `region-51` and `region-53`. Unique bytes = `2,105,147,392 B`. Kernel `in_memory + put_away` = `256,057,344 + 2,518,179,840 = 2,774,237,184 B` (`0 B` delta across 6 layers, 5/5 regions). `audit --drain-check` exited `2` with 11 blockers, then `0` (`drain_ready: true`, 0 blockers, 0 regions, 0 B put away) after cleanup.
-- **Proof 3**: Synced `768 MiB` at startup (`init`, `39 us`), waited through cooldown, executed 1 idle `relax` `768 -> 896 MiB` (`9 us`), then bounded cgroup memory reclaim raised `psi_some_avg10` up to `4.76`, triggering 5 live `tighten` steps `896 -> 256 MiB` (`6-30 us`), interleaved with 7 `cooldown` skips and 6 `hold` ticks at `256 MiB`, and restored `4 GiB` on exit (`restore`, `14 us`).
+- **MicroVMs**: `prove-hot-1` (`mch_4c50ffd0fa3f052ecb8d`), `prove-hot-2` (`mch_711b6ada1335c2b704ea`), `prove-cold-1` (`mch_f3448f27ebd64666bcfd`), `prove-cold-2` (`mch_596082e2fe316fb4260c`), `prove-sib-1` (`mch_124fcc8f40cb9174cdce`).
+- **Proof 1**: VMM PIDs stayed identical (`22859`, `23762`, `23804`, `23844`, `23885`, `4763`). Heartbeats advanced `prove-hot-1: 6 -> 15` and `prove-hot-2: 3 -> 12`. `put_away` moved `0 B -> 1,077,936,128 B (1.00 GiB) -> 1,933,574,144 B (1.80 GiB) -> 1,881,812,992 B (1.75 GiB)`. Latencies: `[95, 572, 3720]` us (median `572 us`, max `3720 us`).
+- **Proof 2**: Point `pnt_97fdbee59b419fedf5ea`. Shared layer `mch_f3448f27ebd64666bcfd.18f4f3802f153d71` held `714,514,432 B` (`681.41 MiB`) across `region-57` and `region-59`. Unique bytes = `2,012,971,008 B`. Kernel `in_memory + put_away` = `254,607,360 + 2,472,878,080 = 2,727,485,440 B` (`0 B` delta across 6 layers, 5/5 regions). `audit --drain-check` exited `2` with 11 blockers, then `0` (`drain_ready: true`, 0 blockers, 0 regions, 0 B put away) after cleanup.
+- **Proof 3**: Synced `768 MiB` at startup (`init`, `7 us`), waited through cooldown, executed 1 idle `relax` `768 -> 896 MiB` (`7 us`), then bounded cgroup memory reclaim raised `psi_some_avg10` up to `19.00`, triggering 6 live `tighten` steps `896 -> 128 MiB` (`7-8 us`) that dropped `in_memory` from `268.53 MiB` (`281,571,328 B`) to `112.45 MiB` (`117,915,648 B`) and increased `put_away` from `2.28 GiB` (`2,446,069,760 B`) to `2.43 GiB` (`2,609,807,360 B`, `+156.15 MiB` evicted), interleaved with 8 `cooldown` skips and 8 `hold` ticks at `128 MiB`, then restored `4 GiB` on exit (`restore`, `8 us`).
 
 </details>
 
@@ -178,7 +178,7 @@ Everything in this repository was written from scratch for the virtax holiday ha
 
 - **Live `keep` is ephemeral**: `awayctl keep` updates kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the change.
 - **Root required**: `/dev/virtax-control` is owned by `root:root` (`0600`).
-- **Writeback lock contention**: Under heavy concurrent page faults or active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (milliseconds) compared to `6-59 us` uncontended in [results/proof.json](results/proof.json).
+- **Writeback lock contention**: Under heavy concurrent page faults or active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (`572-3720 us` during active writeback in Proof 1) compared to `7-95 us` uncontended in [results/proof.json](results/proof.json).
 - **Room-floor guard under near-zero swap room**: Critical low-room guards (`room < min_room / 2`) are verified by offline unit tests rather than intentionally exhausting the host's 4 GiB swap file.
 
 ## License

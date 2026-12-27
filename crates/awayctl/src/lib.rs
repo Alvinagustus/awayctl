@@ -80,6 +80,7 @@ pub fn execute_keep(
     backing_file: &str,
     requested_keep_bytes: Option<u64>,
     previous_keep_bytes: Option<u64>,
+    backing_size_bytes: Option<u64>,
     disabled: bool,
     allow_zero: bool,
 ) -> Result<KeepOutput> {
@@ -105,6 +106,7 @@ pub fn execute_keep(
         file: backing_file.to_string(),
         disabled,
         previous_keep_bytes,
+        backing_size_bytes,
         requested_keep_bytes: keep_arg,
         keeping_bytes: res.keeping_bytes,
         room_bytes: res.room_bytes,
@@ -172,11 +174,13 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(256 * 1024 * 1024),
             Some(4 * 1024 * 1024 * 1024),
+            Some(4 * 1024 * 1024 * 1024),
             false,
             false,
         )
         .unwrap();
         assert_eq!(out.keeping_bytes, Some(256 * 1024 * 1024));
+        assert_eq!(out.backing_size_bytes, Some(4 * 1024 * 1024 * 1024));
         assert_eq!(out.latency_us, 42);
         assert!(out.ephemeral);
         assert_eq!(
@@ -192,6 +196,7 @@ mod tests {
             "",
             Some(256 * 1024 * 1024),
             Some(256 * 1024 * 1024),
+            Some(4 * 1024 * 1024 * 1024),
             true,
             false,
         )
@@ -208,10 +213,13 @@ mod tests {
     #[test]
     fn execute_keep_rejects_empty_path_unless_disabled() {
         let mock = MockControl::default();
-        assert!(execute_keep(&mock, "", Some(256 * 1024 * 1024), None, false, false).is_err());
+        assert!(
+            execute_keep(&mock, "", Some(256 * 1024 * 1024), None, None, false, false).is_err()
+        );
         assert!(execute_keep(
             &mock,
             "/var/lib/virtax/away/memory",
+            None,
             None,
             None,
             true,
@@ -223,6 +231,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(awayctl_sys::NO_LIMIT),
             None,
+            None,
             false,
             false,
         )
@@ -232,6 +241,7 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(0),
             None,
+            None,
             false,
             false,
         )
@@ -240,6 +250,7 @@ mod tests {
             &mock,
             "/var/lib/virtax/away/memory",
             Some(2048),
+            None,
             None,
             false,
             false,
@@ -252,13 +263,14 @@ mod tests {
             "/var/lib/virtax/away/memory",
             Some(0),
             None,
+            None,
             false,
             true,
         )
         .unwrap();
         assert_eq!(zero_ok.keeping_bytes, Some(0));
 
-        let dis = execute_keep(&mock, "", None, None, true, false).unwrap();
+        let dis = execute_keep(&mock, "", None, None, None, true, false).unwrap();
         assert!(dis.disabled);
         assert_eq!(dis.keeping_bytes, None);
         assert_eq!(

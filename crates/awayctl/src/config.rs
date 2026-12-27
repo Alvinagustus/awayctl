@@ -4,6 +4,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::bytes::parse_bytes;
+
 pub const DEFAULT_WORKER_CONFIG_PATH: &str = "/etc/virtax/worker.toml";
 
 #[derive(Debug, Error)]
@@ -20,6 +22,14 @@ pub enum ConfigError {
         path: String,
         #[source]
         source: toml::de::Error,
+    },
+
+    #[error("invalid [own.put_away].{field} value '{value}' in '{path}': {reason}")]
+    InvalidSize {
+        path: String,
+        field: &'static str,
+        value: String,
+        reason: String,
     },
 }
 
@@ -41,10 +51,38 @@ struct RawOwn {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawSize {
+    Bytes(u64),
+    Text(String),
+}
+
+#[derive(Debug, Deserialize)]
 struct RawPutAway {
     file: Option<String>,
-    keep: Option<u64>,
-    size: Option<u64>,
+    keep: Option<RawSize>,
+    size: Option<RawSize>,
+}
+
+fn parse_raw_size(
+    raw: Option<RawSize>,
+    field: &'static str,
+    path_hint: &str,
+) -> Result<Option<u64>, ConfigError> {
+    match raw {
+        None => Ok(None),
+        Some(RawSize::Bytes(v)) => Ok(Some(v)),
+        Some(RawSize::Text(s)) => {
+            parse_bytes(&s)
+                .map(Some)
+                .map_err(|err| ConfigError::InvalidSize {
+                    path: path_hint.to_string(),
+                    field,
+                    value: s,
+                    reason: err.to_string(),
+                })
+        }
+    }
 }
 
 /// Parse `[own.put_away]` from a Virtax `worker.toml` string.
@@ -63,14 +101,17 @@ pub fn parse_worker_config(
     };
 
     let file = put_away.file.unwrap_or_default();
-    if file.is_empty() && put_away.keep.is_none() && put_away.size.is_none() {
+    let keep_bytes = parse_raw_size(put_away.keep, "keep", path_hint)?;
+    let size_bytes = parse_raw_size(put_away.size, "size", path_hint)?;
+
+    if file.is_empty() && keep_bytes.is_none() && size_bytes.is_none() {
         return Ok(None);
     }
 
     Ok(Some(WorkerPutAwayConfig {
         file,
-        keep_bytes: put_away.keep,
-        size_bytes: put_away.size,
+        keep_bytes,
+        size_bytes,
     }))
 }
 
@@ -124,6 +165,33 @@ name = "worker-0"
         assert!(matches!(
             parse_worker_config("[own.put_away\nfile = ", "bad.toml"),
             Err(ConfigError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn parses_string_sizes_in_worker_toml() {
+        let sample = r#"
+[own.put_away]
+file = "/var/lib/virtax/away/memory"
+keep = "512MiB"
+size = "4G"
+"#;
+        let cfg = parse_worker_config(sample, "worker.toml").unwrap().unwrap();
+        assert_eq!(cfg.file, "/var/lib/virtax/away/memory");
+        assert_eq!(cfg.keep_bytes, Some(512 * 1024 * 1024));
+        assert_eq!(cfg.size_bytes, Some(4 * 1024 * 1024 * 1024));
+    }
+
+    #[test]
+    fn rejects_invalid_size_string_in_worker_toml() {
+        let sample = r#"
+[own.put_away]
+file = "/var/lib/virtax/away/memory"
+keep = "not-a-size"
+"#;
+        assert!(matches!(
+            parse_worker_config(sample, "worker.toml"),
+            Err(ConfigError::InvalidSize { field: "keep", .. })
         ));
     }
 }

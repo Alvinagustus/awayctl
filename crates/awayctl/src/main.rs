@@ -140,13 +140,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             for w in warnings {
                 eprintln!("{w}");
             }
-            let previous_keep = worker_cfg.and_then(|c| c.keep_bytes);
+            let previous_keep = worker_cfg.as_ref().and_then(|c| c.keep_bytes);
+            let backing_size = worker_cfg.as_ref().and_then(|c| c.size_bytes);
             let control = DeviceControl::open_default()?;
             let result = execute_keep(
                 &control,
                 &backing_file,
                 requested_keep,
                 previous_keep,
+                backing_size,
                 args.disable,
                 args.allow_zero,
             )?;
