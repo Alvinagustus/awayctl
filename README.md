@@ -10,6 +10,8 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 **Demo video (2:43):** [Watch on YouTube](https://youtu.be/9EreEbWb7mw)
 
+> **Note:** The demo video was recorded prior to commit `607d656`, which fixed `BULK` eviction batching under a pinned soft ceiling (lifting noisy-neighbor `VM-B` throughput from `123.5 MiB` at `1.0 page/pass` to `1,403.9 MiB` at `30.59 pages/pass` and adding kernel test #7). The tables below, [results/proof_ab_kernel.json](results/proof_ab_kernel.json), and [results/kernel_tests.log](results/kernel_tests.log) reflect the current `HEAD` run.
+
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
 
 ## Dual-mode architecture
