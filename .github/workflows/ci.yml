@@ -81,11 +81,15 @@ jobs:
           cd /tmp/virtax-v0.1.21/worker/kernel
           export VIRTAX_KERNEL_HEADERS="/lib/modules/$(uname -r)/build"
           cargo test --lib
-          cargo test --test memory --no-run
+          TEST_BIN=$(cargo test --test memory --no-run --message-format=json | python3 -c 'import json,sys
+          for line in sys.stdin:
+              m = json.loads(line)
+              if m.get("reason") == "compiler-artifact" and m.get("target", {}).get("name") == "memory" and m.get("executable"):
+                  print(m["executable"])' | tail -n 1)
+          echo "TEST_BIN=$TEST_BIN" >> "$GITHUB_ENV"
       - name: Load virtax_host.ko, run 7 live kernel tests and live awayctl E2E
         run: |
           PATCHED_KO=$(find /tmp/virtax-v0.1.21 -name virtax_host.ko | head -n 1)
-          TEST_BIN=$(find /tmp/virtax-v0.1.21 -path '*/deps/memory-*' -type f -executable | head -n 1)
           echo "PATCHED_KO=$PATCHED_KO"
           echo "TEST_BIN=$TEST_BIN"
           test -f "$PATCHED_KO"
