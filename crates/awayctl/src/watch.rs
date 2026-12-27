@@ -463,7 +463,7 @@ pub fn run_watch(
             current_keep,
             target_keep,
             WatchAction::Restore,
-            "restoring keep ceiling on watch exit (--restore-on-exit)".to_string(),
+            "restoring worker.toml keep ceiling on watch exit (--restore-on-exit)".to_string(),
         );
         match apply_decision(
             control,

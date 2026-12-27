@@ -232,7 +232,10 @@ pub fn print_keep_human(res: &KeepOutput) {
         println!("  file      : {}", res.file);
     }
     if let Some(prev) = res.previous_keep_bytes {
-        println!("  prev keep : {} ({prev} B)", format_bytes(prev));
+        println!(
+            "  cfg keep  : {} ({prev} B) (from worker.toml)",
+            format_bytes(prev)
+        );
     }
     println!(
         "  requested : {}",
