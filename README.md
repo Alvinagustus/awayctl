@@ -2,7 +2,7 @@
 
 **Tune Virtax's memory ceiling in microseconds, and isolate latency-critical microVMs from noisy-neighbor eviction.**
 
-A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch and `awayctl` also enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry, cutting a pinned VM's p99 latency under noisy-neighbor pressure from **4,401.86 us** down to **0.57 us** (**7,722x** lower, **0 B** evicted).
+A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch and `awayctl` also enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry, cutting a pinned VM's p99 latency under noisy-neighbor pressure from **4,740.73 us** down to **0.73 us** (**6,494x** lower, **0 B** evicted) while the bulk noisy neighbor streams **1,403.9 MiB** through batched SSD eviction (**30.59 pages/pass**).
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
@@ -96,7 +96,8 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 │   ├── prove.sh                          # Automated 3-proof live harness (stock ABI v2)
 │   └── prove_noisy_neighbor.sh           # Automated A/B noisy-neighbor harness (stock vs patched)
 ├── docs/assets/                          # Rendered human-mode CLI captures from the live demo session
-└── results/
+├── results/
+    ├── kernel_tests.log                  # Raw output of 24 module ELF tests + 7 live kernel integration tests
     ├── proof.json                        # Raw JSON output from bench/prove.sh on Virtax 0.1.21
     └── proof_ab_kernel.json              # Raw JSON output from bench/prove_noisy_neighbor.sh
 ```
@@ -154,7 +155,7 @@ sudo awayctl watch \
 
 ### Build & load the additive `virtax_host.ko` patch (optional)
 
-Follow [patches/README.md](patches/README.md) to apply `patches/0001-tiered-eviction-and-away-stats.patch` onto `boxd-sh/virtax` tag `v0.1.21`, run the 24 module lib tests and 6 live kernel integration tests, swap the module safely after `awayctl audit --drain-check`, and roll back cleanly at any time.
+Follow [patches/README.md](patches/README.md) to apply `patches/0001-tiered-eviction-and-away-stats.patch` onto `boxd-sh/virtax` tag `v0.1.21`, run the 24 module lib tests and 7 live kernel integration tests, swap the module safely after `awayctl audit --drain-check`, and roll back cleanly at any time.
 
 ### Run tests & CI verification
 
@@ -166,7 +167,7 @@ Test coverage across the workspace and kernel patch:
 
 - **69 Rust workspace tests** (`46` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, and `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`.
 - **24 kernel module lib tests** (`worker/kernel` `cargo test --lib`) verifying ELF ioctl signatures and struct sizes.
-- **6 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`) run as root against the loaded patched module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, and `region_priority_invalid_args_rejected`.
+- **7 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`, raw log in [results/kernel_tests.log](results/kernel_tests.log)) run as root against the loaded patched module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, `region_priority_invalid_args_rejected`, and `bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling` (`56.94 pages/pass`).
 - **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`) and `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.21`, runs `git apply --check` + `git apply` + `git diff --check`, and validates `results/proof_ab_kernel.json` assertions).
 
 ## Commands
@@ -196,15 +197,16 @@ Measured live by [bench/prove_noisy_neighbor.sh](bench/prove_noisy_neighbor.sh) 
 
 | Metric | Stock `virtax_host.ko` (`keep_source: config`) | Patched `virtax_host.ko` (`VM-A=pinned`, `VM-B=bulk`, `keep_source: kernel`) |
 | :--- | :--- | :--- |
-| **VM-A peak evicted (`away`)** | `607.6 MiB` (`637,091,840 B`) | **`0 B`** |
-| **VM-A p50 latency (baseline -> pressure)** | `0.36 -> 104.11 us` | **`0.35 -> 0.35 us`** |
-| **VM-A p99 latency (baseline -> pressure)** | `0.60 -> 4,401.86 us` (`7,336x`) | **`0.55 -> 0.57 us`** (**`7,722x` lower than stock**) |
-| **VM-A max latency under pressure** | `21.53 ms` (`21,533.53 us`) | **`33.76 us`** |
-| **VM-B peak evicted (`away`)** | `851.3 MiB` (`892,600,320 B`) | `123.5 MiB` (`129,482,752 B`) |
-| **`evict_skips_pinned` delta** | N/A | **`34,347`** |
+| **VM-A peak evicted (`away`)** | `607.3 MiB` (`636,755,968 B`) | **`0 B`** |
+| **VM-A p50 latency (baseline -> pressure)** | `0.36 -> 123.58 us` | **`0.35 -> 0.37 us`** |
+| **VM-A p99 latency (baseline -> pressure)** | `0.59 -> 4,740.73 us` (`8,035x`) | **`0.55 -> 0.73 us`** (**`6,494x` lower than stock**) |
+| **VM-A max latency under pressure** | `16.14 ms` (`16,139.04 us`) | **`6.83 us`** |
+| **VM-B peak evicted (`away`)** | `868.4 MiB` (`910,626,816 B`) | **`1,403.9 MiB` (`1,472,118,784 B`)** |
+| **Bulk eviction batching (`pages / pass`)** | N/A | **`30.59 pages/pass`** (`379,333 / 12,402`) |
+| **`evict_skips_pinned` delta** | N/A | **`47`** |
 | **`features` / `dmesg_clean`** | N/A / `true` | **`0x3` / `true`** |
 
-All 8 assertions in [results/proof_ab_kernel.json](results/proof_ab_kernel.json) passed (`all_assertions_passed: true`, `dmesg_clean: true`). Reproduce on any host with the patched module built:
+All 10 assertions in [results/proof_ab_kernel.json](results/proof_ab_kernel.json) passed (`all_assertions_passed: true`, `dmesg_clean: true`), including symmetric `VM-B` pressure (`>= 512 MiB`) and batched bulk eviction (`>= 8.0 pages/pass`). Reproduce on any host with the patched module built:
 
 ```bash
 bash bench/prove_noisy_neighbor.sh

@@ -400,7 +400,7 @@ run_scenario() {
   vx machine exec --no-terminal "$m_b" -- /bin/sh -c "nohup /tmp/noisy ${VMB_MB} > /tmp/vmb_noisy.out 2>&1 &" || true
 
   # Wait from the host side until VM-B drives sustained eviction pressure (put_away >= 1 GiB).
-  for _ in $(seq 1 35); do
+  for _ in $(seq 1 60); do
     local cur_away
     cur_away="$(sudo "$AWAYCTL" status --json | json_get "held.put_away")"
     if [[ "${cur_away:-0}" -ge 1073741824 ]]; then
@@ -594,7 +594,11 @@ patched_ko = sys.argv[7]
 stock_vma_away = stock["vm_a"]["away_bytes_peak_pressure"]
 patched_vma_away = patched["vm_a"]["away_bytes_peak_pressure"]
 patched_vmb_away = patched["vm_b"]["away_bytes_peak_pressure"]
-patched_skips = (patched.get("away_stats_delta") or {}).get("evict_skips_pinned", 0)
+patched_delta = patched.get("away_stats_delta") or {}
+patched_skips = patched_delta.get("evict_skips_pinned", 0)
+patched_evicted = patched_delta.get("pages_evicted", 0)
+patched_bulk_passes = patched_delta.get("evict_passes_bulk", 0)
+patched_pages_per_bulk_pass = (patched_evicted / patched_bulk_passes) if patched_bulk_passes > 0 else 0.0
 patched_features = (patched.get("away_stats") or {}).get("features", 0)
 
 stock_p99 = (stock["vm_a"].get("latency_under_pressure") or {}).get("p99_us", 0.0)
@@ -606,6 +610,8 @@ assertions = {
     "stock_vma_evicted": stock_vma_away > 0,
     "patched_vma_zero_away": patched_vma_away == 0,
     "patched_vmb_absorbed_eviction": patched_vmb_away > 0,
+    "patched_vmb_symmetric_pressure": patched_vmb_away >= 536870912,
+    "patched_bulk_eviction_batched": patched_pages_per_bulk_pass >= 8.0,
     "patched_skips_pinned_gt_zero": patched_skips > 0,
     "patched_features_eq_3": patched_features == 3,
     "patched_keep_source_kernel": patched.get("keep_source") == "kernel",
@@ -630,6 +636,9 @@ result = {
         "patched_vma_baseline_p99_us": patched_base_p99,
         "patched_vma_pressure_p99_us": patched_p99,
         "patched_evict_skips_pinned_delta": patched_skips,
+        "patched_pages_evicted_delta": patched_evicted,
+        "patched_evict_passes_bulk_delta": patched_bulk_passes,
+        "patched_pages_per_bulk_pass": round(patched_pages_per_bulk_pass, 2),
     },
     "stock": stock,
     "patched": patched,

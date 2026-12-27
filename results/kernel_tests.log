@@ -1,0 +1,75 @@
+=== virtax_host.ko build + frames.rs + unit tests ===
+   Compiling virtax-host-module v0.0.0 (/home/boxd/virtax-src/worker/kernel)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.08s
+--- frames.rs summary ---
+virtax_host.ko: 199 functions read, 168 with a frame, 58 of them moving the stack pointer, largest control_createRegion__314 704
+704 control_createRegion__314
+672 read_pages__2027
+632 write_pages__2146.constprop.0
+624 freeze_region__2059
+616 Away_bring__1220.part.0
+608 virtax_file_run_io
+328 virtax_control_ioctl
+280 runs_ofLayer__1969
+256 control_mergeLayers__318
+224 Region_create__1085
+192 virtax_store_lay
+192 zig_never_inline_evictOneTier__1239
+184 virtax_storage_write
+176 virtax_fault
+--- cargo test --lib ---
+   Compiling virtax-host-module v0.0.0 (/home/boxd/virtax-src/worker/kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
+     Running unittests src/lib.rs (/home/boxd/virtax-src/target/debug/build/virtax-host-module/4f034f68e5441673/out/virtax_host_module-4f034f68e5441673)
+
+running 24 tests
+test externs::tests::a_function_the_header_lacks_or_declares_wider_fails ... ok
+test externs::tests::the_same_widths_under_other_names_match ... ok
+test frames::tests::a_compare_with_the_stack_pointer_moves_nothing ... ok
+test frames::tests::a_cold_part_is_counted_with_its_function ... ok
+test frames::tests::a_frame_taken_after_an_early_branch_is_read ... ok
+test frames::tests::a_kept_register_written_while_not_pushed_is_forgotten ... ok
+test frames::tests::a_move_by_a_register_enter_or_a_stack_probe_is_refused ... ok
+test frames::tests::a_push_the_next_instruction_pops_moves_nothing ... ok
+test frames::tests::a_name_that_only_begins_with_cold_is_its_own_function ... ok
+test frames::tests::a_restore_below_the_kept_point_is_refused ... ok
+test frames::tests::a_text_with_no_function_is_refused ... ok
+test frames::tests::a_stack_realigned_through_a_kept_pointer_is_read ... ok
+test frames::tests::an_arm64_disassembly_with_no_frame_is_refused ... ok
+test frames::tests::an_arm64_move_by_a_register_cannot_be_read ... ok
+test frames::tests::arm64_frames_are_read_from_sub_and_write_back_stores ... ok
+test frames::tests::every_move_down_is_added_up ... ok
+test frames::tests::exactly_the_mark_passes_and_one_byte_more_does_not ... ok
+test frames::tests::intel_syntax_is_refused_as_a_form_it_does_not_read ... ok
+test frames::tests::llvm_objdump_forms_negative_adds_and_lea_are_read ... ok
+test names::tests::names_are_short_and_have_no_zero_byte ... ok
+test tests::the_arguments_have_the_sizes_the_module_reads ... ok
+test tests::the_abi_is_none_with_no_module_one_with_a_module_that_does_not_say_and_its_number_otherwise ... ok
+test tests::the_module_is_built_from_the_c_and_the_zig ... ok
+test tests::every_control_command_is_in_the_module_that_was_built ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+PATCHED=/home/boxd/virtax-src/target/debug/build/virtax-host-module/162e1f11c0a020a7/out/module/virtax_host.ko
+c8d6b04be799b4de84e7cf9ad4dffb132dd4a11b492a04667df57664bc660318  /home/boxd/virtax-src/target/debug/build/virtax-host-module/162e1f11c0a020a7/out/module/virtax_host.ko
+=== 7 live away.rs integration tests ===
+
+running 7 tests
+test away::all_pinned_exceeding_keep_does_not_deadlock ... ok
+test away::away_stats_matches_live_keep_and_thrash_counters ... virtax-try: the away thread reached at most 8 MiB in memory in 0 ms (bound 10s)
+ok
+test away::bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling ... virtax-try: the away thread reached 16 MiB put away in 0 ms (bound 10s)
+virtax-try: bulk batching under pinned soft ceiling: evicted=7744 pages, bulk_passes=136, avg=56.94 pages/pass
+ok
+test away::bulk_evicts_before_normal_and_high ... virtax-try: the away thread reached at most 32 MiB in memory in 0 ms (bound 10s)
+ok
+test away::cow_shared_layer_inherits_max_priority ... virtax-try: the away thread reached 4 MiB put away in 0 ms (bound 10s)
+ok
+test away::pinned_region_never_evicts ... virtax-try: the away thread reached at most 20 MiB in memory in 0 ms (bound 10s)
+ok
+test away::region_priority_invalid_args_rejected ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 1.32s
+
+=== dmesg delta check ===
+DMESG_CLEAN

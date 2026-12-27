@@ -11,7 +11,7 @@ This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.
 - Additive ioctl `AWAY_STATS = 18` (`0xC068_7812`, 104 B) returning live `keep_bytes`, memory/away/room byte counts, lock-free monotonic atomic counters (`pages_evicted`, `pages_brought_in`, `bring_faults`, `evict_skips_pinned`, `evict_passes_bulk`, `evict_passes_normal`, `evict_passes_high`), region counts, and `features = 3`.
 - CoW inheritance: `effectivePriority(layer)` computes the max priority across all sharing regions under `kernel.lock`. Unattached layers (`count == 0`) default to `BULK`; widely shared layers (`count > most_sharing`) are treated as non-evictable `PINNED`.
 - Soft-ceiling `.all_pinned` handling across `makeRoom()`, `virtax_away_work()`, and `roomWithin(need, bound_ms)` to prevent deadlock and 2000ms stalls when pinned memory exceeds `keep`.
-- 6 integration tests added to `worker/kernel/tests/memory/away.rs`.
+- 7 integration tests added to `worker/kernel/tests/memory/away.rs`.
 
 ## Build Prerequisites
 
@@ -50,7 +50,7 @@ sudo systemctl stop virtax-worker.service
 sudo rmmod virtax_host
 sudo insmod "$PATCHED_KO"
 
-# Optional: run the 6 kernel integration tests (as root)
+# Optional: run the 7 kernel integration tests (as root)
 TEST_BIN=$(ls -1t target/debug/build/virtax-host-module/*/out/memory-* | head -n 1)
 sudo "$TEST_BIN" --ignored --test-threads=1 \
   bulk_evicts_before_normal_and_high \

@@ -196,10 +196,10 @@ index 83dba44..e8d138a 100644
          assert_eq!(size_of::<abi::Runs>(), 24);
      }
 diff --git a/worker/kernel/tests/memory/away.rs b/worker/kernel/tests/memory/away.rs
-index 08f66fc..416b868 100644
+index 08f66fc..c610e9b 100644
 --- a/worker/kernel/tests/memory/away.rs
 +++ b/worker/kernel/tests/memory/away.rs
-@@ -2257,3 +2257,258 @@ fn reads_of_pages_put_away_go_at_the_files_rate() {
+@@ -2257,3 +2257,312 @@ fn reads_of_pages_put_away_go_at_the_files_rate() {
      );
      stop_putting_away(&control);
  }
@@ -458,8 +458,62 @@ index 08f66fc..416b868 100644
 +
 +    removed(&control, vec![(r, m)]);
 +}
++
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling() {
++    const PIN_PAGES: u64 = 16 * MIB / PAGE;
++    const BULK_PAGES: u64 = 32 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("bulk-batch", 256 * MIB);
++    let keep = 8 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    let (r_pin, m_pin) = mapped(&control, PIN_PAGES, &[], &format!("batch-pin-{run}"));
++    let (r_bulk, m_bulk) = mapped(&control, BULK_PAGES, &[], &format!("batch-bulk-{run}"));
++    control
++        .set_region_priority(&r_pin.name, crate::abi::PRIORITY_PINNED)
++        .unwrap()
++        .unwrap();
++    control
++        .set_region_priority(&r_bulk.name, crate::abi::PRIORITY_BULK)
++        .unwrap()
++        .unwrap();
++
++    // Pin 16 MiB > 8 MiB keep to engage the soft ceiling.
++    for index in 0..PIN_PAGES {
++        fill(&m_pin, 71, index);
++    }
++
++    let before = control.away_stats().unwrap();
++    // Write 32 MiB (8192 contiguous 4 KiB pages) in BULK region.
++    for index in 0..BULK_PAGES {
++        fill(&m_bulk, 72, index);
++    }
++    let _ = settled(&control, Asked::PutAway(16 * MIB));
++    let after = control.away_stats().unwrap();
++
++    let delta_evicted = after.pages_evicted.saturating_sub(before.pages_evicted);
++    let delta_bulk_passes = after.evict_passes_bulk.saturating_sub(before.evict_passes_bulk);
++    assert!(delta_evicted >= 256, "expected >= 256 evicted pages, got {delta_evicted}");
++    assert!(delta_bulk_passes > 0, "expected evict_passes_bulk > 0");
++    let pages_per_pass = delta_evicted as f64 / delta_bulk_passes as f64;
++    println!(
++        "virtax-try: bulk batching under pinned soft ceiling: evicted={delta_evicted} pages, bulk_passes={delta_bulk_passes}, avg={pages_per_pass:.2} pages/pass"
++    );
++    assert!(
++        pages_per_pass >= 8.0,
++        "expected >= 8.0 pages per BULK eviction pass, got {pages_per_pass:.2} (evicted={delta_evicted}, passes={delta_bulk_passes})"
++    );
++    assert_eq!(region_away_bytes(&control, &r_pin.name), 0);
++
++    removed(&control, vec![(r_pin, m_pin), (r_bulk, m_bulk)]);
++    stop_putting_away(&control);
++}
 diff --git a/worker/kernel/zig/Away.zig b/worker/kernel/zig/Away.zig
-index de88cb0..c277d4c 100644
+index de88cb0..236c7ca 100644
 --- a/worker/kernel/zig/Away.zig
 +++ b/worker/kernel/zig/Away.zig
 @@ -44,16 +44,29 @@ var last_evicted: u64 = 0;
@@ -523,7 +577,7 @@ index de88cb0..c277d4c 100644
          endBringing();
          if (at == index) result = found;
          if (found != page) kernel.page.put(page);
-@@ -447,9 +468,29 @@ fn heldOver(need: u64) bool {
+@@ -447,15 +468,47 @@ fn heldOver(need: u64) bool {
      return limit != no_limit and kernel.away.held() + need > limit;
  }
  
@@ -550,10 +604,30 @@ index de88cb0..c277d4c 100644
      nudge();
      if (!over(need)) return true;
 +    if (allPinnedCurrent()) return true;
++    const pinned_base = @atomicLoad(u64, &all_pinned_held, .acquire);
++    const limit = keeping();
++    const cushion = if (limit == no_limit) run_pages else @max(run_pages, @min(limit / 4, 16384));
++    if (pinned_base != 0 and need < cushion and kernel.away.held() + need < pinned_base + cushion) {
++        kernel.away.kick();
++        return true;
++    }
      kernel.lock.hold();
      defer kernel.lock.release();
      var evicted: u64 = 0;
-@@ -465,6 +506,10 @@ fn makeRoom(need: u64) bool {
+     while (over(need) and (evicted < need or heldOver(need))) {
+-        switch (evictOne(false, need - @min(evicted, need - 1))) {
+-            .one => evicted += last_evicted,
++        const rem = need - @min(evicted, need - 1);
++        const req_want = if (pinned_base != 0) @max(rem, run_pages) else rem;
++        switch (evictOne(false, req_want)) {
++            .one => {
++                evicted += last_evicted;
++                if (pinned_base != 0 and evicted >= need) break;
++            },
+             .full => {
+                 kernel.away.flush();
+                 return false;
+@@ -465,6 +518,10 @@ fn makeRoom(need: u64) bool {
                  return false;
              },
              .no_room => return false,
@@ -564,7 +638,7 @@ index de88cb0..c277d4c 100644
          }
      }
      return true;
-@@ -480,6 +525,7 @@ pub const room_bound_ms = 2000;
+@@ -480,6 +537,7 @@ pub const room_bound_ms = 2000;
  pub fn roomWithin(need: u64, bound_ms: u64) bool {
      nudge();
      if (!over(need)) return true;
@@ -572,7 +646,7 @@ index de88cb0..c277d4c 100644
      // The away thread makes the room, its write-backs one batch ahead of the
      // next: made here, each batch would be written back and waited for in
      // turn before a page more is laid.
-@@ -490,6 +536,7 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
+@@ -490,6 +548,7 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
          if (kernel.away.dying()) return false;
          const seen = kernel.away.seen();
          if (!over(need)) return true;
@@ -580,7 +654,7 @@ index de88cb0..c277d4c 100644
          if (kernel.away.now() -% began >= bound_ms) return false;
          kernel.away.kick();
          if (kernel.away.wait(seen) != 0) return false;
-@@ -537,6 +584,12 @@ export fn virtax_away_work() callconv(.c) u64 {
+@@ -537,6 +596,12 @@ export fn virtax_away_work() callconv(.c) u64 {
                  finish();
                  return 0;
              },
@@ -593,7 +667,7 @@ index de88cb0..c277d4c 100644
              .no_room => {
                  kernel.away.foundFull();
                  finish();
-@@ -552,71 +605,145 @@ export fn virtax_away_work() callconv(.c) u64 {
+@@ -552,71 +617,146 @@ export fn virtax_away_work() callconv(.c) u64 {
  }
  
  pub fn unlisted(layer: *Layer) void {
@@ -714,8 +788,10 @@ index de88cb0..c277d4c 100644
              continue;
          }
 -        if (patient and kernel.away.now() -% pass_began < settle_ms) return .later;
+-        const most = @min(@max(want, 1), batch - pending_len, groupEnd(index) - index, cacheLeft());
 +        if (patient and kernel.away.now() -% pass_began[tier] < settle_ms) return .later;
-         const most = @min(@max(want, 1), batch - pending_len, groupEnd(index) - index, cacheLeft());
++        const tier_want = if (tier == abi.priority_bulk) @max(want, run_pages) else @max(want, 1);
++        const most = @min(tier_want, batch - pending_len, groupEnd(index) - index, cacheLeft());
          if (most == 0) return .full;
          const evicted = evict(layer, index, most) catch {
 -            hand = index + 1;
@@ -763,7 +839,7 @@ index de88cb0..c277d4c 100644
  fn groupEnd(index: u64) u64 {
      return (index | (run_pages - 1)) + 1;
  }
-@@ -690,6 +817,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+@@ -690,6 +830,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
          for (pages[0..found], 0..) |page, offset| {
              if (kernel.store.drop(layer.store, index + offset, page)) dropped += 1;
          }
@@ -771,7 +847,7 @@ index de88cb0..c277d4c 100644
          return dropped;
      }
      const target = file orelse return 0;
-@@ -716,6 +844,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+@@ -716,6 +857,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
              _ = change(first + offset, .unflushed, .abandoned);
          }
      }
@@ -779,7 +855,7 @@ index de88cb0..c277d4c 100644
      return evicted;
  }
  
-@@ -753,6 +882,8 @@ pub fn order(argument: *abi.PutAway) c_int {
+@@ -753,6 +895,8 @@ pub fn order(argument: *abi.PutAway) c_int {
          }
      }
      @atomicStore(u64, &keep, limit, .release);
@@ -788,7 +864,7 @@ index de88cb0..c277d4c 100644
      kernel.away.kick();
      argument.keeping = if (limit == no_limit) no_limit else limit * page_size;
      argument.room = roomPages() * page_size;
-@@ -793,10 +924,42 @@ pub fn held(argument: *abi.Held) c_int {
+@@ -793,10 +937,42 @@ pub fn held(argument: *abi.Held) c_int {
      return 0;
  }
  

@@ -47,6 +47,10 @@ jobs:
           assert data.get("all_assertions_passed") is True, f"assertions failed: {data.get('assertions')}"
           assert data.get("dmesg_clean") is True, "dmesg_clean must be true"
           assert data["patched"]["vm_a"]["away_bytes_peak_pressure"] == 0, "patched VM-A away_bytes must be 0"
-          assert data["patched"]["away_stats_delta"]["evict_skips_pinned"] > 0, "evict_skips_pinned delta must be > 0"
+          assert data["patched"]["vm_b"]["away_bytes_peak_pressure"] >= 536870912, "patched VM-B away_bytes must be >= 512 MiB"
+          delta = data["patched"]["away_stats_delta"]
+          assert delta["evict_skips_pinned"] > 0, "evict_skips_pinned delta must be > 0"
+          assert delta["evict_passes_bulk"] > 0, "evict_passes_bulk delta must be > 0"
+          assert (delta["pages_evicted"] / delta["evict_passes_bulk"]) >= 8.0, "BULK eviction must batch >= 8 pages/pass"
           print("proof_ab_kernel.json validation passed")
           PY
