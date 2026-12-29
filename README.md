@@ -10,6 +10,8 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 **Demo video (2:43):** [Watch on YouTube](https://youtu.be/9EreEbWb7mw)
 
+**Interactive replay:** [Explore the recorded kernel results](https://alvinagustus.github.io/awayctl/)
+
 > **Note:** The demo video was recorded prior to the `BULK` batching fix (`607d656`) and the `v0.1.25` rebase + 6-pair order-swapped trials + KASAN/lockdep verification. The tables below, [results/proof_ab_paired.json](results/proof_ab_paired.json), [results/proof_ab_kernel.json](results/proof_ab_kernel.json), [results/kernel_tests.log](results/kernel_tests.log), and [results/kasan_lockdep.log](results/kasan_lockdep.log) reflect the current `HEAD` run and can be verified offline with `python3 bench/verify_proof.py`.
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).

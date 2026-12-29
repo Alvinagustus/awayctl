@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>awayctl | Kernel replay</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <h1><svg width="40" height="36" viewBox="0 0 40 36" aria-hidden="true"><path fill="currentColor" d="M1 2h38v8H1zM1 14h26v8H1zM1 26h14v8H1z"/></svg>awayctl</h1>
+      <nav><a href="https://github.com/Alvinagustus/awayctl">GitHub</a><a href="https://youtu.be/9EreEbWb7mw">YouTube demo</a></nav>
+    </div>
+    <p id="intro" role="status">Loading recorded kernel results…</p>
+    <noscript>Enable JavaScript to replay the recorded results.</noscript>
+    <div id="summary"></div>
+  </header>
+  <main hidden>
+    <nav id="views" aria-label="Evidence">
+      <a href="#pairs">A/B replay</a><a href="#watch">Watch</a><a href="#cow">CoW audit</a><a href="#logs">Kernel logs</a>
+    </nav>
+    <section id="pairs">
+      <div class="row"><h2>Eviction under pressure</h2><a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></div>
+      <div class="toolbar"><button class="play" id="playPairs">Play pairs</button><div id="choices"></div></div>
+      <div class="row"><strong id="order" role="status"></strong><span id="stamp"></span></div>
+      <div class="row"><h3>VM-A latency (µs)</h3><div><button id="log">Log</button> <button id="linear">Linear</button></div></div>
+      <div id="latency" class="split"></div>
+      <div class="row"><h3>Memory placement</h3><div><button id="pre_probe">Pre-probe</button> <button id="post_probe">Post-probe</button></div></div>
+      <p>Workloads: VM-A pinned, VM-B bulk on the patch. Bars show held + away bytes, not allocated capacity. <a href="https://github.com/Alvinagustus/awayctl#readme">Workload sizes</a></p>
+      <div id="memory" class="split"></div>
+      <h3>Patched kernel · AWAY_STATS(18) deltas</h3>
+      <dl id="stats"></dl>
+      <h3>Pressure by pair</h3>
+      <div id="trials"></div>
+    </section>
+    <section id="watch" hidden>
+      <div class="row"><h2>Watch hysteresis</h2><a href="./results/proof.json">proof.json</a></div>
+      <p id="watchSummary"></p>
+      <div class="toolbar"><button class="play" id="playWatch">Play ticks</button><input type="range" min="0" value="0" id="tick" aria-label="Recorded event"><output for="tick" id="position"></output></div>
+      <div id="chart"></div>
+      <div class="row"><strong id="event" role="status"></strong><span id="time"></span></div>
+      <p id="reason"></p>
+      <details><summary>Recorded event</summary><pre id="raw"></pre></details>
+    </section>
+    <section id="cow" hidden>
+      <div class="row"><h2>Copy-on-write attribution</h2><a href="./results/proof.json">proof.json</a></div>
+      <p id="delta"></p>
+      <div class="split"><div id="regions"></div><div id="layers"></div></div>
+      <h3>Drain audit</h3><p id="audit"></p>
+      <h3>Zero-drain keep</h3><p id="keep"></p>
+    </section>
+    <section id="logs" hidden>
+      <h2>Kernel verification</h2><p id="checks"></p>
+      <div class="toolbar">
+        <select id="source" aria-label="Log file"><option>kasan_lockdep.log</option><option>kernel_tests.log</option></select>
+        <label>Filter <input id="filter" type="search" placeholder="e.g. pinned"></label>
+        <label><input type="checkbox" id="markers"> Proof markers only</label>
+      </div>
+      <div class="row"><output id="matches"></output><a id="download">Open raw log</a></div>
+      <pre id="lines" tabindex="0" role="region" aria-label="Recorded kernel log"></pre>
+    </section>
+  </main>
+</body>
+</html>
