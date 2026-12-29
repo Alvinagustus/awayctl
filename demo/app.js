@@ -26,12 +26,14 @@ function player(button, last, read, show, delay) {
   function stop() {
     clearInterval(timer);
     timer = null;
+    button.classList.remove('running');
     button.textContent = label;
   }
   button.onclick = () => {
     if (timer) return stop();
     if (read() < 0 || read() === last) show(0);
     button.textContent = 'Pause';
+    button.classList.add('running');
     timer = setInterval(() => {
       show(read() + 1);
       if (read() === last) stop();
@@ -45,7 +47,7 @@ function summary({pairs, summary: s, virtax_target}, debug) {
   const zero = pairs.filter(p => p.patched.vm_a.away_bytes_peak_pressure === 0).length;
   const metrics = [
     ['Median p99 speedup', `${number(s.p99_speedup_ratio.median)}x`, `${number(s.stock_vma_p99_us.median, 2)} µs → ${number(s.patched_vma_p99_us.median, 2)} µs`],
-    ['VM-A evicted', mib(s.patched_vma_away_bytes.median), `${zero}/${pairs.length} zero · stock ${mib(s.stock_vma_away_bytes.median, 1)} median`],
+    ['VM-A evicted', mib(s.patched_vma_away_bytes.median), `In ${zero}/${pairs.length} patched pairs. Stock median: ${mib(s.stock_vma_away_bytes.median, 1)}.`],
     ['VM-B bulk eviction', mib(s.patched_vmb_away_bytes.median, 1), `${number(s.patched_bulk_pages_per_pass.median, 2)} pages/pass · median`],
     ['KASAN + lockdep', debug.result, `${debug.splats} splats · ${debug.version}`]
   ];
@@ -84,8 +86,8 @@ function replay(data) {
     index = next;
     const pair = pairs[index];
     const read = fn => pair ? fn(pair) : median(pairs.map(fn));
-    const order = pair ? pair.order : `${data.stock_first_pairs} stock_first / ${data.patched_first_pairs} patched_first`;
-    $('order').textContent = `${order} · ${number(pair ? pair.p99_improvement_ratio : s.p99_speedup_ratio.median)}x p99 speedup`;
+    const order = pair ? pair.order : `${data.stock_first_pairs} stock first, ${data.patched_first_pairs} patched first`;
+    $('order').textContent = pair ? `${order} · ${number(pair.p99_improvement_ratio)}x p99 speedup` : `Median of ${pairs.length} pairs (${order})`;
     $('stamp').textContent = `${data.kernel_release} · keep ${mib(data.keep_bytes, 0)} · ${(pair || data).generated_at}`;
     [...$('choices').children].forEach((button, i) => pressed(button, i === index + 1));
     $('trials').querySelectorAll('tbody tr').forEach((row, i) => row.classList.toggle('selected', i === index));
@@ -94,13 +96,22 @@ function replay(data) {
     function column(mode, body) {
       return `<div class="${mode}"><h4>${mode === 'patched' ? 'Patched' : 'Stock'}</h4>${body}</div>`;
     }
-    $('latency').innerHTML = modes.map(mode => column(mode, ['p99', 'p50'].map(percentile =>
-      ['baseline', 'under_pressure'].map(phase => {
-        const us = read(p => latency(p[mode], percentile, phase));
-        const width = scale === 'log' ? Math.log1p(us) / Math.log1p(max) : us / max;
-        return `<div class="sample"><span>${percentile} ${phase === 'baseline' ? 'baseline' : 'pressure'}</span>
-          <div class="track"><i style="width:${100 * width}%"></i></div><b>${number(us, 2)}</b></div>`;
-      }).join('')).join(''))).join('');
+    const log = scale === 'log';
+    const ceiling = log ? 10 ** Math.ceil(Math.log10(max)) : Math.ceil(max / 1000) * 1000;
+    const position = us => log ? (Math.log10(us) + 1) / (Math.log10(ceiling) + 1) * 100 : us / ceiling * 100;
+    const ticks = [];
+    for (let v = log ? 0.1 : 0; v <= ceiling; v = log ? v * 10 : v + 1000) ticks.push(v);
+    const grid = ticks.map(v => `<i style="left:${position(v)}%"><span>${v >= 1000 ? v / 1000 + 'k' : v}</span></i>`).join('');
+    const rows = ['p99', 'p50'].map(percentile => modes.map(mode => {
+      const baseline = read(p => latency(p[mode], percentile, 'baseline'));
+      const pressure = read(p => latency(p[mode], percentile, 'under_pressure'));
+      const start = position(baseline), end = position(pressure);
+      return `<div class="sample ${mode}"><span>${percentile} &nbsp;${mode === 'stock' ? 'Stock' : 'Patched'}</span>
+        <div class="plot" aria-hidden="true">${grid}<div style="left:${Math.min(start,end)}%;width:${Math.abs(end-start)}%"></div>
+        <em style="left:${start}%"></em><b style="left:${end}%"></b></div>
+        <span>${number(baseline, 2)}</span><b>${number(pressure, 2)}</b></div>`;
+    }).join('')).join('');
+    $('latency').innerHTML = `<div class="sample key"><span>Run</span><div class="plot" aria-hidden="true">${grid}</div><span>Baseline</span><b>Pressure</b></div>${rows}`;
     $('memory').innerHTML = modes.map(mode => column(mode, ['vm_a', 'vm_b'].map(vm => {
       const held = read(p => p[mode][vm][snapshot].held_bytes);
       const away = read(p => p[mode][vm][snapshot].away_bytes);
@@ -157,7 +168,7 @@ function audit(proof) {
   const {top_summary: {regions, layers}, reconciliation: r, audit_drain_check: check} = proof.proof_2_cow_attribution_and_audit;
   const shared = layers.find(l => l.is_shared);
   $('delta').textContent = `The frozen Point layer contributes ${mib(shared.total_bytes)} once (refcount: ${shared.refcount}). Deduplicated total: ${number(r.dedup_holds_bytes)} B. Delta against HELD(12): ${number(r.holds_vs_kernel_delta_bytes)} B.`;
-  $('regions').innerHTML = `<h3>${regions.length} regions</h3>` + table(['Region', 'Unique', 'Shared share'],
+  $('regions').innerHTML = `<h3>${regions.length} regions</h3>` + table(['Region', 'Unique', 'Shared portion'],
     regions.map(v => [v.region, mib(v.unique_bytes), mib(v.proportional_shared_bytes)]));
   $('layers').innerHTML = `<h3>${layers.length} deduplicated layers</h3>` + table(['Layer suffix', 'Regions', 'Refcount', 'Total'],
     layers.map(l => [l.layer.split('.').pop(), l.regions.join(', '), l.refcount, mib(l.total_bytes)]));

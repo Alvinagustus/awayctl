@@ -11,30 +11,31 @@
 <body>
   <header>
     <div class="row">
-      <h1><svg width="40" height="36" viewBox="0 0 40 36" aria-hidden="true"><path fill="currentColor" d="M1 2h38v8H1zM1 14h26v8H1zM1 26h14v8H1z"/></svg>awayctl</h1>
+      <h1><svg width="46" height="44" viewBox="0 0 46 44" aria-hidden="true"><path fill="currentColor" d="M0 12 22 1l22 11-22 11zM0 17l22 11 22-11v5L22 33 0 22zM0 27l22 11 22-11v5L22 43 0 32z"/></svg>awayctl</h1>
+      <p id="intro" role="status">Loading recorded kernel results…</p>
       <nav><a href="https://github.com/Alvinagustus/awayctl">GitHub</a><a href="https://youtu.be/9EreEbWb7mw">YouTube demo</a></nav>
     </div>
-    <p id="intro" role="status">Loading recorded kernel results…</p>
     <noscript>Enable JavaScript to replay the recorded results.</noscript>
-    <div id="summary"></div>
   </header>
   <main hidden>
     <nav id="views" aria-label="Evidence">
       <a href="#pairs">A/B replay</a><a href="#watch">Watch</a><a href="#cow">CoW audit</a><a href="#logs">Kernel logs</a>
     </nav>
+    <aside><h2>Recorded results</h2><div id="summary"></div><a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></aside>
     <section id="pairs">
-      <div class="row"><h2>Eviction under pressure</h2><a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></div>
-      <div class="toolbar"><button class="play" id="playPairs">Play pairs</button><div id="choices"></div></div>
-      <div class="row"><strong id="order" role="status"></strong><span id="stamp"></span></div>
+      <div class="row"><h2>Eviction under pressure</h2><button class="play" id="playPairs">Play pairs</button></div>
+      <div id="choices"></div>
+      <strong id="order" role="status"></strong>
       <div class="row"><h3>VM-A latency (µs)</h3><div><button id="log">Log</button> <button id="linear">Linear</button></div></div>
-      <div id="latency" class="split"></div>
+      <div id="latency"></div>
       <div class="row"><h3>Memory placement</h3><div><button id="pre_probe">Pre-probe</button> <button id="post_probe">Post-probe</button></div></div>
-      <p>Workloads: VM-A pinned, VM-B bulk on the patch. Bars show held + away bytes, not allocated capacity. <a href="https://github.com/Alvinagustus/awayctl#readme">Workload sizes</a></p>
+      <p>The patch pins VM-A and assigns VM-B to the bulk tier. <a href="https://github.com/Alvinagustus/awayctl#readme">Workload sizes</a></p>
       <div id="memory" class="split"></div>
       <h3>Patched kernel · AWAY_STATS(18) deltas</h3>
       <dl id="stats"></dl>
       <h3>Pressure by pair</h3>
       <div id="trials"></div>
+      <p id="stamp"></p>
     </section>
     <section id="watch" hidden>
       <div class="row"><h2>Watch hysteresis</h2><a href="./results/proof.json">proof.json</a></div>
