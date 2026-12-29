@@ -33,11 +33,20 @@ RESULTS_PATH="${RESULTS_PATH:-$RESULTS_DIR/proof_ab_kernel.json}"
 BASE_DISK_NAME="${BASE_DISK_NAME:-spike-base}"
 ALPINE_IMAGE="public.ecr.aws/docker/library/alpine:latest"
 STOCK_KO="${STOCK_KO:-/lib/modules/$(uname -r)/updates/dkms/virtax_host.ko}"
-PATCHED_KO="${PATCHED_KO:-$(ls -1t "$HOME"/virtax-src/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko 2>/dev/null | head -n 1 || true)}"
+if [[ -z "${PATCHED_KO:-}" ]]; then
+  PATCHED_KO="$(ls -1t /tmp/virtax-v0125/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko "$HOME"/virtax-src/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko 2>/dev/null | head -n 1 || true)"
+fi
+ORDER="${ORDER:-stock_first}"
+VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.25}"
 KEEP_BYTES="${KEEP_BYTES:-268435456}" # 256MiB
 VMA_MB="${VMA_MB:-512}"
 VMB_MB="${VMB_MB:-1536}"
 PROBE_SAMPLES="${PROBE_SAMPLES:-2000}"
+
+if [[ "$ORDER" != "stock_first" && "$ORDER" != "patched_first" ]]; then
+  echo "error: ORDER must be 'stock_first' or 'patched_first', got '$ORDER'" >&2
+  exit 1
+fi
 
 for var_name in KEEP_BYTES VMA_MB VMB_MB PROBE_SAMPLES; do
   val="${!var_name}"
@@ -54,6 +63,7 @@ ORIG_KEEP_BYTES="4294967296"
 CREATED_MACHINES=()
 CREATED_DISKS=()
 CLEANUP_DONE=0
+LAST_MODULE_LABEL=""
 
 json_get() {
   local key_path="$1"
@@ -115,8 +125,8 @@ cleanup_all() {
   CLEANUP_DONE=1
   set +e
   cleanup_vms
-  if [[ -n "$PATCHED_KO" && -f "$PATCHED_KO" ]]; then
-    echo "[cleanup] ensuring host is clean (keeping patched module if loaded)..." >&2
+  if [[ -n "$LAST_MODULE_LABEL" ]]; then
+    echo "[cleanup] ensuring host is clean (leaving module '$LAST_MODULE_LABEL' loaded)..." >&2
   fi
   rm -rf "$TMP_DIR"
 }
@@ -161,6 +171,7 @@ swap_module() {
   fi
   sudo rmmod virtax_host
   sudo insmod "$ko_path"
+  LAST_MODULE_LABEL="$label"
   if [[ "$stopped_storage" -eq 1 ]]; then
     sudo systemctl start virtax-storage.service
   fi
@@ -561,14 +572,21 @@ build_latprobe
 build_noisy_writer
 
 DMESG_START="$(sudo dmesg | wc -l)"
+KERNEL_RELEASE="$(uname -r)"
+STOCK_KO_SHA256="$(sha256sum "$STOCK_KO" | awk '{print $1}')"
+PATCHED_KO_SHA256="$(sha256sum "$PATCHED_KO" | awk '{print $1}')"
 
-# Run A: Stock virtax_host.ko
-swap_module "$STOCK_KO" "stock"
-run_scenario "stock" "$TMP_DIR/run_stock.json"
-
-# Run B: Patched virtax_host.ko
-swap_module "$PATCHED_KO" "patched"
-run_scenario "patched" "$TMP_DIR/run_patched.json"
+if [[ "$ORDER" == "stock_first" ]]; then
+  swap_module "$STOCK_KO" "stock"
+  run_scenario "stock" "$TMP_DIR/run_stock.json"
+  swap_module "$PATCHED_KO" "patched"
+  run_scenario "patched" "$TMP_DIR/run_patched.json"
+else
+  swap_module "$PATCHED_KO" "patched"
+  run_scenario "patched" "$TMP_DIR/run_patched.json"
+  swap_module "$STOCK_KO" "stock"
+  run_scenario "stock" "$TMP_DIR/run_stock.json"
+fi
 
 # Check dmesg across the entire A/B benchmark.
 sudo dmesg | tail -n +"$((DMESG_START + 1))" > "$TMP_DIR/dmesg_ab.txt" || true
@@ -577,7 +595,7 @@ if grep -iE 'oops|bug:|warning:|rip:|call trace|soft lockup|hard lockup|deadlock
   DMESG_CLEAN=false
 fi
 
-python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$STOCK_KO" "$PATCHED_KO" <<'PYEOF'
+python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$STOCK_KO" "$PATCHED_KO" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
 
@@ -590,6 +608,11 @@ dmesg_clean = sys.argv[4] == "true"
 keep_bytes = int(sys.argv[5])
 stock_ko = sys.argv[6]
 patched_ko = sys.argv[7]
+order = sys.argv[8]
+virtax_version = sys.argv[9]
+kernel_release = sys.argv[10]
+stock_ko_sha256 = sys.argv[11]
+patched_ko_sha256 = sys.argv[12]
 
 stock_vma_away = stock["vm_a"]["away_bytes_peak_pressure"]
 patched_vma_away = patched["vm_a"]["away_bytes_peak_pressure"]
@@ -605,6 +628,7 @@ stock_p99 = (stock["vm_a"].get("latency_under_pressure") or {}).get("p99_us", 0.
 stock_base_p99 = (stock["vm_a"].get("latency_baseline") or {}).get("p99_us", 0.0)
 patched_p99 = (patched["vm_a"].get("latency_under_pressure") or {}).get("p99_us", 0.0)
 patched_base_p99 = (patched["vm_a"].get("latency_baseline") or {}).get("p99_us", 0.0)
+p99_improvement_ratio = (stock_p99 / patched_p99) if patched_p99 > 0 else 0.0
 
 assertions = {
     "stock_vma_evicted": stock_vma_away > 0,
@@ -621,9 +645,14 @@ assertions = {
 
 result = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
+    "virtax_version": virtax_version,
+    "kernel_release": kernel_release,
+    "order": order,
     "keep_bytes": keep_bytes,
     "stock_module": stock_ko,
     "patched_module": patched_ko,
+    "stock_ko_sha256": stock_ko_sha256,
+    "patched_ko_sha256": patched_ko_sha256,
     "dmesg_clean": dmesg_clean,
     "all_assertions_passed": all(assertions.values()),
     "assertions": assertions,
@@ -635,6 +664,7 @@ result = {
         "stock_vma_pressure_p99_us": stock_p99,
         "patched_vma_baseline_p99_us": patched_base_p99,
         "patched_vma_pressure_p99_us": patched_p99,
+        "p99_improvement_ratio": round(p99_improvement_ratio, 4),
         "patched_evict_skips_pinned_delta": patched_skips,
         "patched_pages_evicted_delta": patched_evicted,
         "patched_evict_passes_bulk_delta": patched_bulk_passes,

@@ -1,8 +1,13 @@
 {
-  "generated_at": "2026-12-27T12:58:43.620478+00:00",
+  "generated_at": "2026-12-29T01:33:08.936040+00:00",
+  "virtax_version": "v0.1.25",
+  "kernel_release": "6.18.0-boxd6",
+  "order": "stock_first",
   "keep_bytes": 268435456,
   "stock_module": "/lib/modules/6.18.0-boxd6/updates/dkms/virtax_host.ko",
-  "patched_module": "/home/boxd/virtax-src/target/debug/build/virtax-host-module/162e1f11c0a020a7/out/module/virtax_host.ko",
+  "patched_module": "/tmp/virtax-v0125/target/debug/build/virtax-host-module/162e1f11c0a020a7/out/module/virtax_host.ko",
+  "stock_ko_sha256": "b85f6385b07f27d8bdf1fc2466cfd3d4d14421ea74492cddbba6b3337edca27e",
+  "patched_ko_sha256": "9d454f393809ab8fe94360d6c0099f69735b71984c238c3eaacb376c065ce01e",
   "dmesg_clean": true,
   "all_assertions_passed": true,
   "assertions": {
@@ -18,79 +23,80 @@
     "dmesg_clean": true
   },
   "summary": {
-    "stock_vma_away_bytes": 636755968,
+    "stock_vma_away_bytes": 636420096,
     "patched_vma_away_bytes": 0,
-    "patched_vmb_away_bytes": 1472118784,
-    "stock_vma_baseline_p99_us": 0.59,
-    "stock_vma_pressure_p99_us": 4740.73,
-    "patched_vma_baseline_p99_us": 0.55,
-    "patched_vma_pressure_p99_us": 0.73,
+    "patched_vmb_away_bytes": 1470652416,
+    "stock_vma_baseline_p99_us": 0.57,
+    "stock_vma_pressure_p99_us": 2218.03,
+    "patched_vma_baseline_p99_us": 0.59,
+    "patched_vma_pressure_p99_us": 0.71,
+    "p99_improvement_ratio": 3123.9859,
     "patched_evict_skips_pinned_delta": 47,
-    "patched_pages_evicted_delta": 379333,
-    "patched_evict_passes_bulk_delta": 12402,
-    "patched_pages_per_bulk_pass": 30.59
+    "patched_pages_evicted_delta": 377938,
+    "patched_evict_passes_bulk_delta": 12367,
+    "patched_pages_per_bulk_pass": 30.56
   },
   "stock": {
     "mode": "stock",
     "abi_version": 2,
     "keep_source": "config",
     "vm_a": {
-      "machine_id": "mch_9958d69ba2786898e8e4",
+      "machine_id": "mch_9ee228d4286ddafffd02",
       "region": "region-1",
-      "away_bytes_peak_pressure": 636755968,
+      "away_bytes_peak_pressure": 636420096,
       "pre_probe": {
         "region": "region-1",
-        "held_bytes": 2859008,
-        "away_bytes": 636755968,
+        "held_bytes": 3395584,
+        "away_bytes": 636420096,
         "size_bytes": 805306368
       },
       "post_probe": {
         "region": "region-1",
-        "held_bytes": 64282624,
-        "away_bytes": 575631360,
+        "held_bytes": 52269056,
+        "away_bytes": 587595776,
         "size_bytes": 805306368
       },
       "latency_baseline": {
-        "p50_us": 0.36,
-        "p99_us": 0.59,
-        "max_us": 29.02,
+        "p50_us": 0.35,
+        "p99_us": 0.57,
+        "max_us": 26.87,
         "samples": 2000
       },
       "latency_under_pressure": {
-        "p50_us": 123.58,
-        "p99_us": 4740.73,
-        "max_us": 16139.04,
+        "p50_us": 113.26,
+        "p99_us": 2218.03,
+        "max_us": 6994.0,
         "samples": 2000
       }
     },
     "vm_b": {
-      "machine_id": "mch_2e0c81bc32434d5f3f2e",
+      "machine_id": "mch_e8cf89471cf3a9579f15",
       "region": "region-2",
-      "away_bytes_peak_pressure": 910626816,
+      "away_bytes_peak_pressure": 947490816,
       "pre_probe": {
         "region": "region-2",
-        "held_bytes": 255369216,
-        "away_bytes": 771235840,
+        "held_bytes": 258842624,
+        "away_bytes": 815411200,
         "size_bytes": 2147483648
       },
       "post_probe": {
         "region": "region-2",
-        "held_bytes": 196702208,
-        "away_bytes": 910626816,
+        "held_bytes": 203935744,
+        "away_bytes": 947490816,
         "size_bytes": 2147483648
       }
     },
     "host_mid": {
-      "in_memory": 260964352,
-      "put_away": 1407979520,
-      "room": 2886987776,
+      "in_memory": 265400320,
+      "put_away": 1451831296,
+      "room": 2835148800,
       "layers": 2,
       "regions": 2
     },
     "host_after": {
-      "in_memory": 262131712,
-      "put_away": 1487716352,
-      "room": 2803056640,
+      "in_memory": 259379200,
+      "put_away": 1535045632,
+      "room": 2759921664,
       "layers": 2,
       "regions": 2
     },
@@ -102,75 +108,75 @@
     "abi_version": 2,
     "keep_source": "kernel",
     "vm_a": {
-      "machine_id": "mch_ef251c993619468b116b",
+      "machine_id": "mch_79c53433a6e5becbb0b1",
       "region": "region-1",
       "away_bytes_peak_pressure": 0,
       "pre_probe": {
         "region": "region-1",
-        "held_bytes": 639705088,
+        "held_bytes": 639549440,
         "away_bytes": 0,
         "size_bytes": 805306368
       },
       "post_probe": {
         "region": "region-1",
-        "held_bytes": 639848448,
+        "held_bytes": 639852544,
         "away_bytes": 0,
         "size_bytes": 805306368
       },
       "latency_baseline": {
         "p50_us": 0.35,
-        "p99_us": 0.55,
-        "max_us": 7.49,
+        "p99_us": 0.59,
+        "max_us": 23.99,
         "samples": 2000
       },
       "latency_under_pressure": {
-        "p50_us": 0.37,
-        "p99_us": 0.73,
-        "max_us": 6.83,
+        "p50_us": 0.36,
+        "p99_us": 0.71,
+        "max_us": 31.5,
         "samples": 2000
       }
     },
     "vm_b": {
-      "machine_id": "mch_1b6b69b86c3a8178ba70",
+      "machine_id": "mch_40e4d589323173fc7d47",
       "region": "region-2",
-      "away_bytes_peak_pressure": 1472118784,
+      "away_bytes_peak_pressure": 1470652416,
       "pre_probe": {
         "region": "region-2",
-        "held_bytes": 56254464,
-        "away_bytes": 1399283712,
+        "held_bytes": 66940928,
+        "away_bytes": 1394008064,
         "size_bytes": 2147483648
       },
       "post_probe": {
         "region": "region-2",
-        "held_bytes": 57614336,
-        "away_bytes": 1472118784,
+        "held_bytes": 66662400,
+        "away_bytes": 1470652416,
         "size_bytes": 2147483648
       }
     },
     "host_mid": {
-      "in_memory": 696754176,
-      "put_away": 1401110528,
-      "room": 2893856768,
+      "in_memory": 708968448,
+      "put_away": 1394900992,
+      "room": 2897551360,
       "layers": 2,
       "regions": 2
     },
     "host_after": {
-      "in_memory": 692994048,
-      "put_away": 1480376320,
-      "room": 2809380864,
+      "in_memory": 704077824,
+      "put_away": 1475993600,
+      "room": 2814779392,
       "layers": 2,
       "regions": 2
     },
     "away_stats": {
       "keep_bytes": 268435456,
-      "in_memory_bytes": 692998144,
-      "put_away_bytes": 1480376320,
-      "room_bytes": 2809221120,
-      "pages_evicted": 379333,
-      "pages_brought_in": 16602,
-      "bring_faults": 16602,
+      "in_memory_bytes": 704086016,
+      "put_away_bytes": 1475993600,
+      "room_bytes": 2814779392,
+      "pages_evicted": 377938,
+      "pages_brought_in": 16564,
+      "bring_faults": 16564,
       "evict_skips_pinned": 47,
-      "evict_passes_bulk": 12402,
+      "evict_passes_bulk": 12367,
       "evict_passes_normal": 0,
       "evict_passes_high": 0,
       "pinned_regions": 1,
@@ -178,11 +184,11 @@
       "features": 3
     },
     "away_stats_delta": {
-      "pages_evicted": 379333,
-      "pages_brought_in": 16602,
-      "bring_faults": 16602,
+      "pages_evicted": 377938,
+      "pages_brought_in": 16564,
+      "bring_faults": 16564,
       "evict_skips_pinned": 47,
-      "evict_passes_bulk": 12402,
+      "evict_passes_bulk": 12367,
       "evict_passes_normal": 0,
       "evict_passes_high": 0
     }

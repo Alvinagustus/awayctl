@@ -32,28 +32,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Shallow clone virtax v0.1.21 and verify patch applies cleanly
+      - name: Shallow clone virtax v0.1.25 and verify patch applies cleanly
         run: |
-          git clone --depth 1 --branch v0.1.21 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.21
-          git -C /tmp/virtax-v0.1.21 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.21 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.21 diff --check
-      - name: Validate A/B noisy-neighbor proof artifact
-        run: |
-          python3 - <<'PY'
-          import json
-          with open("results/proof_ab_kernel.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
-          assert data.get("all_assertions_passed") is True, f"assertions failed: {data.get('assertions')}"
-          assert data.get("dmesg_clean") is True, "dmesg_clean must be true"
-          assert data["patched"]["vm_a"]["away_bytes_peak_pressure"] == 0, "patched VM-A away_bytes must be 0"
-          assert data["patched"]["vm_b"]["away_bytes_peak_pressure"] >= 536870912, "patched VM-B away_bytes must be >= 512 MiB"
-          delta = data["patched"]["away_stats_delta"]
-          assert delta["evict_skips_pinned"] > 0, "evict_skips_pinned delta must be > 0"
-          assert delta["evict_passes_bulk"] > 0, "evict_passes_bulk delta must be > 0"
-          assert (delta["pages_evicted"] / delta["evict_passes_bulk"]) >= 8.0, "BULK eviction must batch >= 8 pages/pass"
-          print("proof_ab_kernel.json validation passed")
-          PY
+          git clone --depth 1 --branch v0.1.25 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.25
+          git -C /tmp/virtax-v0.1.25 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.25 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.25 diff --check
+      - name: Verify all proof and sanitizer artifacts offline
+        run: python3 bench/verify_proof.py
 
   kernel-live:
     runs-on: ubuntu-26.04
@@ -75,10 +61,10 @@ jobs:
           /tmp/zig-x86_64-linux-0.17.1/zig version
       - name: Build patched virtax_host.ko and run 24 module ELF tests
         run: |
-          git clone --depth 1 --branch v0.1.21 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.21
-          git -C /tmp/virtax-v0.1.21 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.21 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          cd /tmp/virtax-v0.1.21/worker/kernel
+          git clone --depth 1 --branch v0.1.25 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.25
+          git -C /tmp/virtax-v0.1.25 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.25 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          cd /tmp/virtax-v0.1.25/worker/kernel
           export VIRTAX_KERNEL_HEADERS="/lib/modules/$(uname -r)/build"
           cargo test --lib
           TEST_BIN=$(cargo test --test memory --no-run --message-format=json | python3 -c 'import json,sys
@@ -89,7 +75,7 @@ jobs:
           echo "TEST_BIN=$TEST_BIN" >> "$GITHUB_ENV"
       - name: Load virtax_host.ko, run 7 live kernel tests and live awayctl E2E
         run: |
-          PATCHED_KO=$(find /tmp/virtax-v0.1.21 -name virtax_host.ko | head -n 1)
+          PATCHED_KO=$(find /tmp/virtax-v0.1.25 -name virtax_host.ko | head -n 1)
           echo "PATCHED_KO=$PATCHED_KO"
           echo "TEST_BIN=$TEST_BIN"
           test -f "$PATCHED_KO"

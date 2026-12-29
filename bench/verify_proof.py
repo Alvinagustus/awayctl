@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""Offline zero-dependency verifier for awayctl proof artifacts.
+
+Verifies:
+  - results/proof.json
+  - results/proof_ab_kernel.json
+  - results/proof_ab_paired.json
+  - results/kernel_tests.log
+  - results/kasan_lockdep.log
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import statistics
+import sys
+from pathlib import Path
+
+SYMMETRIC_PRESSURE_MIN_BYTES = 536870912  # 512 MiB
+MIN_BULK_PAGES_PER_PASS = 8.0
+EXPECTED_ASSERTION_KEYS = (
+    "stock_vma_evicted",
+    "patched_vma_zero_away",
+    "patched_vmb_absorbed_eviction",
+    "patched_vmb_symmetric_pressure",
+    "patched_bulk_eviction_batched",
+    "patched_skips_pinned_gt_zero",
+    "patched_features_eq_3",
+    "patched_keep_source_kernel",
+    "stock_keep_source_config",
+    "dmesg_clean",
+)
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def percentile(values: list[float], p: float) -> float:
+    s = sorted(values)
+    if not s:
+        return 0.0
+    if len(s) == 1:
+        return float(s[0])
+    k = (len(s) - 1) * (p / 100.0)
+    f = math.floor(k)
+    c = math.ceil(k)
+    if f == c:
+        return float(s[int(k)])
+    return float(s[f]) * (c - k) + float(s[c]) * (k - f)
+
+
+def check(errors: list[str], condition: bool, msg: str) -> None:
+    if not condition:
+        errors.append(msg)
+
+
+def approx_eq(a: float, b: float, tol: float = 0.02) -> bool:
+    return math.isclose(float(a), float(b), rel_tol=0.0, abs_tol=tol)
+
+
+def load_json(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} root must be a JSON object")
+    return data
+
+
+def compute_pair_assertions(stock: dict, patched: dict, dmesg_clean: bool) -> dict[str, bool]:
+    stock_vma_away = int(stock["vm_a"]["away_bytes_peak_pressure"])
+    patched_vma_away = int(patched["vm_a"]["away_bytes_peak_pressure"])
+    patched_vmb_away = int(patched["vm_b"]["away_bytes_peak_pressure"])
+    delta = patched.get("away_stats_delta") or {}
+    skips = int(delta.get("evict_skips_pinned", 0))
+    evicted = int(delta.get("pages_evicted", 0))
+    bulk_passes = int(delta.get("evict_passes_bulk", 0))
+    pages_per_pass = (evicted / bulk_passes) if bulk_passes > 0 else 0.0
+    features = int((patched.get("away_stats") or {}).get("features", 0))
+    return {
+        "stock_vma_evicted": stock_vma_away > 0,
+        "patched_vma_zero_away": patched_vma_away == 0,
+        "patched_vmb_absorbed_eviction": patched_vmb_away > 0,
+        "patched_vmb_symmetric_pressure": patched_vmb_away >= SYMMETRIC_PRESSURE_MIN_BYTES,
+        "patched_bulk_eviction_batched": pages_per_pass >= MIN_BULK_PAGES_PER_PASS,
+        "patched_skips_pinned_gt_zero": skips > 0,
+        "patched_features_eq_3": features == 3,
+        "patched_keep_source_kernel": patched.get("keep_source") == "kernel",
+        "stock_keep_source_config": stock.get("keep_source") == "config",
+        "dmesg_clean": dmesg_clean is True,
+    }
+
+
+def verify_proof_json(path: Path) -> tuple[list[str], str]:
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING"
+
+    d = load_json(path)
+    p1 = d.get("proof_1_zero_drain_keep") or {}
+    p2 = d.get("proof_2_cow_attribution_and_audit") or {}
+    p3 = d.get("proof_3_watch_hysteresis") or {}
+    cleanup = d.get("cleanup") or {}
+
+    # Proof 1: zero-drain keep
+    check(errors, p1.get("pass") is True, "proof_1.pass must be true")
+    check(errors, p1.get("vmm_pids_unchanged") is True, "proof_1.vmm_pids_unchanged must be true")
+    check(
+        errors,
+        p1.get("vmm_pids_before") == p1.get("vmm_pids_after") and bool(p1.get("vmm_pids_before")),
+        "proof_1.vmm_pids_before must equal non-empty vmm_pids_after",
+    )
+    check(errors, p1.get("zero_restarts") is True, "proof_1.zero_restarts must be true")
+    check(errors, p1.get("zero_ebusy") is True, "proof_1.zero_ebusy must be true")
+    check(
+        errors,
+        (p1.get("heartbeats") or {}).get("heartbeats_advanced") is True,
+        "proof_1.heartbeats.heartbeats_advanced must be true",
+    )
+    lats = [int(x) for x in (p1.get("all_latencies_us") or [])]
+    check(errors, len(lats) >= 1, "proof_1.all_latencies_us must be non-empty")
+    if lats:
+        check(errors, min(lats) == p1.get("min_latency_us"), "proof_1.min_latency_us mismatch")
+        check(errors, max(lats) == p1.get("max_latency_us"), "proof_1.max_latency_us mismatch")
+        check(
+            errors,
+            approx_eq(float(statistics.median(lats)), float(p1.get("median_latency_us", -1)), 0.5),
+            "proof_1.median_latency_us mismatch",
+        )
+        check(errors, max(lats) < 10000, f"proof_1 max latency {max(lats)} us >= 10000 us")
+    check(
+        errors,
+        int(p1.get("uncontended_latency_us", 10000)) < 1000,
+        "proof_1.uncontended_latency_us must be < 1000 us",
+    )
+
+    # Proof 2: CoW attribution and audit
+    check(errors, p2.get("pass") is True, "proof_2.pass must be true")
+    check(errors, int(p2.get("shared_layer_count", 0)) >= 1, "proof_2.shared_layer_count must be >= 1")
+    check(errors, int(p2.get("total_shared_cow_bytes", 0)) > 0, "proof_2.total_shared_cow_bytes must be > 0")
+    rec = p2.get("reconciliation") or {}
+    recomputed_delta = int(rec.get("dedup_holds_bytes", -1)) - int(rec.get("kernel_total_bytes", -2))
+    check(errors, recomputed_delta == 0, f"proof_2 holds_vs_kernel_delta={recomputed_delta} != 0")
+    check(errors, int(rec.get("holds_vs_kernel_delta_bytes", -1)) == 0, "proof_2 reconciliation delta field != 0")
+    check(errors, int(p2.get("reconciliation_delta_bytes", -1)) == 0, "proof_2 top reconciliation_delta_bytes != 0")
+    recomputed_drift = int(rec.get("kernel_regions", -1)) - int(rec.get("listed_regions", -2))
+    check(errors, recomputed_drift == 0, f"proof_2 region_count_drift={recomputed_drift} != 0")
+    audit_live = p2.get("audit_drain_check") or {}
+    check(errors, audit_live.get("exit_code") == 2, "proof_2 live audit_drain_check.exit_code must be 2")
+    check(errors, int(audit_live.get("blocker_count", 0)) > 0, "proof_2 live audit must report blockers > 0")
+
+    # Proof 3: watch hysteresis
+    check(errors, p3.get("pass") is True, "proof_3.pass must be true")
+    tighten = int(p3.get("tighten_count", 0))
+    relax = int(p3.get("relax_count", 0))
+    cooldown = int(p3.get("cooldown_count", 0))
+    check(errors, tighten >= 1, "proof_3.tighten_count must be >= 1")
+    check(errors, relax >= 1, "proof_3.relax_count must be >= 1")
+    check(errors, cooldown >= 1, "proof_3.cooldown_count must be >= 1")
+    check(
+        errors,
+        int(p3.get("transition_count", -1)) == tighten + relax,
+        "proof_3.transition_count must equal tighten_count + relax_count",
+    )
+    check(
+        errors,
+        int(p3.get("in_memory_drop_during_tighten_bytes", 0)) > 0,
+        "proof_3.in_memory_drop_during_tighten_bytes must be > 0",
+    )
+    check(
+        errors,
+        int(p3.get("evicted_during_tighten_bytes", 0)) > 0,
+        "proof_3.evicted_during_tighten_bytes must be > 0",
+    )
+    check(
+        errors,
+        len(p3.get("events") or []) == int(p3.get("event_count", -1)),
+        "proof_3 events length must match event_count",
+    )
+
+    # Cleanup
+    check(errors, cleanup.get("restore_exit_code") == 0, "cleanup.restore_exit_code must be 0")
+    check(errors, cleanup.get("audit_exit_code") == 0, "cleanup.audit_exit_code must be 0")
+    check(errors, cleanup.get("drain_ready") is True, "cleanup.drain_ready must be true")
+    check(errors, cleanup.get("blocker_count") == 0, "cleanup.blocker_count must be 0")
+    check(errors, cleanup.get("remaining_regions") == 0, "cleanup.remaining_regions must be 0")
+    check(errors, cleanup.get("remaining_put_away_bytes") == 0, "cleanup.remaining_put_away_bytes must be 0")
+
+    detail = (
+        f"keep_uncontended={p1.get('uncontended_latency_us')}us, "
+        f"cow_delta={recomputed_delta}B, "
+        f"watch={tighten}T/{relax}R/{cooldown}C, "
+        f"drain_ready={cleanup.get('drain_ready')}"
+    )
+    return errors, detail
+
+
+def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING", None
+
+    d = load_json(path)
+    stock = d.get("stock") or {}
+    patched = d.get("patched") or {}
+    dmesg_clean = d.get("dmesg_clean") is True
+
+    check(errors, d.get("all_assertions_passed") is True, "all_assertions_passed must be true")
+    check(errors, dmesg_clean, "dmesg_clean must be true")
+    check(errors, bool(d.get("virtax_version")), "virtax_version must be present")
+    stock_sha = str(d.get("stock_ko_sha256", ""))
+    patched_sha = str(d.get("patched_ko_sha256", ""))
+    check(errors, bool(HEX64_RE.match(stock_sha)), f"invalid stock_ko_sha256: {stock_sha!r}")
+    check(errors, bool(HEX64_RE.match(patched_sha)), f"invalid patched_ko_sha256: {patched_sha!r}")
+    check(errors, stock_sha != patched_sha, "stock_ko_sha256 and patched_ko_sha256 must differ")
+
+    recomputed = compute_pair_assertions(stock, patched, dmesg_clean)
+    stored = d.get("assertions") or {}
+    for key in EXPECTED_ASSERTION_KEYS:
+        check(errors, stored.get(key) is True, f"stored assertion '{key}' is not true")
+        check(errors, recomputed[key] is True, f"recomputed assertion '{key}' failed")
+
+    summary = d.get("summary") or {}
+    stock_p99 = float(stock["vm_a"]["latency_under_pressure"]["p99_us"])
+    patched_p99 = float(patched["vm_a"]["latency_under_pressure"]["p99_us"])
+    ratio = (stock_p99 / patched_p99) if patched_p99 > 0 else 0.0
+    delta = patched.get("away_stats_delta") or {}
+    ppp = (
+        int(delta["pages_evicted"]) / int(delta["evict_passes_bulk"])
+        if int(delta.get("evict_passes_bulk", 0)) > 0
+        else 0.0
+    )
+
+    check(
+        errors,
+        summary.get("stock_vma_away_bytes") == stock["vm_a"]["away_bytes_peak_pressure"],
+        "summary.stock_vma_away_bytes mismatch",
+    )
+    check(
+        errors,
+        summary.get("patched_vma_away_bytes") == patched["vm_a"]["away_bytes_peak_pressure"],
+        "summary.patched_vma_away_bytes mismatch",
+    )
+    check(
+        errors,
+        summary.get("patched_vmb_away_bytes") == patched["vm_b"]["away_bytes_peak_pressure"],
+        "summary.patched_vmb_away_bytes mismatch",
+    )
+    check(
+        errors,
+        approx_eq(float(summary.get("stock_vma_pressure_p99_us", -1)), stock_p99, 0.01),
+        "summary.stock_vma_pressure_p99_us mismatch",
+    )
+    check(
+        errors,
+        approx_eq(float(summary.get("patched_vma_pressure_p99_us", -1)), patched_p99, 0.01),
+        "summary.patched_vma_pressure_p99_us mismatch",
+    )
+    if "p99_improvement_ratio" in summary:
+        check(
+            errors,
+            approx_eq(float(summary["p99_improvement_ratio"]), ratio, 0.01),
+            f"summary.p99_improvement_ratio mismatch ({summary['p99_improvement_ratio']} vs {ratio:.4f})",
+        )
+    check(
+        errors,
+        approx_eq(float(summary.get("patched_pages_per_bulk_pass", -1)), ppp, 0.02),
+        "summary.patched_pages_per_bulk_pass mismatch",
+    )
+
+    detail = (
+        f"ver={d.get('virtax_version')}, order={d.get('order')}, "
+        f"p99={stock_p99:.2f}->{patched_p99:.2f}us ({ratio:.1f}x), "
+        f"vma_away=0B, bulk={ppp:.2f} pg/pass"
+    )
+    return errors, detail, d
+
+
+def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tuple[list[str], str]:
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING"
+
+    d = load_json(path)
+    pairs = d.get("pairs") or []
+    pairs_total = int(d.get("pairs_total", -1))
+
+    check(errors, d.get("all_pairs_passed") is True, "all_pairs_passed must be true")
+    check(errors, bool(d.get("virtax_target")), "virtax_target must be non-empty")
+    check(errors, bool(d.get("kernel_release")), "kernel_release must be non-empty")
+    stock_sha = str(d.get("stock_ko_sha256", ""))
+    patched_sha = str(d.get("patched_ko_sha256", ""))
+    check(errors, bool(HEX64_RE.match(stock_sha)), f"invalid stock_ko_sha256: {stock_sha!r}")
+    check(errors, bool(HEX64_RE.match(patched_sha)), f"invalid patched_ko_sha256: {patched_sha!r}")
+    check(errors, stock_sha != patched_sha, "stock_ko_sha256 and patched_ko_sha256 must differ")
+
+    if single_doc is not None:
+        check(
+            errors,
+            single_doc.get("stock_ko_sha256") == stock_sha,
+            "proof_ab_kernel.json stock_ko_sha256 does not match proof_ab_paired.json",
+        )
+        check(
+            errors,
+            single_doc.get("patched_ko_sha256") == patched_sha,
+            "proof_ab_kernel.json patched_ko_sha256 does not match proof_ab_paired.json",
+        )
+        check(
+            errors,
+            single_doc.get("virtax_version") == d.get("virtax_target"),
+            "proof_ab_kernel.json virtax_version does not match proof_ab_paired.json virtax_target",
+        )
+
+    check(errors, pairs_total == len(pairs), f"pairs_total ({pairs_total}) != len(pairs) ({len(pairs)})")
+    check(errors, pairs_total >= min_pairs, f"pairs_total ({pairs_total}) < required {min_pairs}")
+    check(errors, pairs_total % 2 == 0, f"pairs_total ({pairs_total}) must be even")
+
+    sf_ratios: list[float] = []
+    pf_ratios: list[float] = []
+    metrics: dict[str, list[float]] = {
+        "stock_vma_p99_us": [],
+        "patched_vma_p99_us": [],
+        "p99_speedup_ratio": [],
+        "stock_vma_away_bytes": [],
+        "patched_vma_away_bytes": [],
+        "stock_vmb_away_bytes": [],
+        "patched_vmb_away_bytes": [],
+        "patched_bulk_pages_per_pass": [],
+    }
+    passed_count = 0
+
+    for expected_idx, pair in enumerate(pairs, start=1):
+        idx = pair.get("pair_index")
+        order = pair.get("order")
+        stock = pair.get("stock") or {}
+        patched = pair.get("patched") or {}
+        dmesg_clean = pair.get("dmesg_clean") is True
+        prefix = f"pair[{expected_idx}]"
+
+        check(errors, idx == expected_idx, f"{prefix}.pair_index={idx} != {expected_idx}")
+        check(errors, order in ("stock_first", "patched_first"), f"{prefix}.order invalid: {order!r}")
+        check(errors, pair.get("all_assertions_passed") is True, f"{prefix}.all_assertions_passed must be true")
+        check(errors, dmesg_clean, f"{prefix}.dmesg_clean must be true")
+
+        recomputed = compute_pair_assertions(stock, patched, dmesg_clean)
+        stored = pair.get("assertions") or {}
+        for key in EXPECTED_ASSERTION_KEYS:
+            check(errors, stored.get(key) is True, f"{prefix}.assertions.{key} must be true")
+            check(errors, recomputed[key] is True, f"{prefix} recomputed assertion '{key}' failed")
+
+        if all(recomputed.values()) and pair.get("all_assertions_passed") is True:
+            passed_count += 1
+
+        stock_p99 = float(stock["vm_a"]["latency_under_pressure"]["p99_us"])
+        patched_p99 = float(patched["vm_a"]["latency_under_pressure"]["p99_us"])
+        ratio = (stock_p99 / patched_p99) if patched_p99 > 0 else 0.0
+        check(
+            errors,
+            approx_eq(float(pair.get("p99_improvement_ratio", -1)), ratio, 0.01),
+            f"{prefix}.p99_improvement_ratio mismatch ({pair.get('p99_improvement_ratio')} vs {ratio:.4f})",
+        )
+
+        stock_vma_away = int(stock["vm_a"]["away_bytes_peak_pressure"])
+        patched_vma_away = int(patched["vm_a"]["away_bytes_peak_pressure"])
+        stock_vmb_away = int(stock["vm_b"]["away_bytes_peak_pressure"])
+        patched_vmb_away = int(patched["vm_b"]["away_bytes_peak_pressure"])
+        check(errors, patched_vma_away == 0, f"{prefix} patched VM-A away bytes={patched_vma_away} != 0")
+        check(
+            errors,
+            patched_vmb_away >= SYMMETRIC_PRESSURE_MIN_BYTES,
+            f"{prefix} patched VM-B away bytes={patched_vmb_away} < 512 MiB",
+        )
+
+        delta = patched.get("away_stats_delta") or {}
+        evicted = int(delta.get("pages_evicted", 0))
+        bulk_passes = int(delta.get("evict_passes_bulk", 0))
+        ppp = (evicted / bulk_passes) if bulk_passes > 0 else 0.0
+        check(
+            errors,
+            ppp >= MIN_BULK_PAGES_PER_PASS,
+            f"{prefix} bulk pages/pass={ppp:.2f} < {MIN_BULK_PAGES_PER_PASS}",
+        )
+
+        metrics["stock_vma_p99_us"].append(stock_p99)
+        metrics["patched_vma_p99_us"].append(patched_p99)
+        metrics["p99_speedup_ratio"].append(round(ratio, 4))
+        metrics["stock_vma_away_bytes"].append(float(stock_vma_away))
+        metrics["patched_vma_away_bytes"].append(float(patched_vma_away))
+        metrics["stock_vmb_away_bytes"].append(float(stock_vmb_away))
+        metrics["patched_vmb_away_bytes"].append(float(patched_vmb_away))
+        metrics["patched_bulk_pages_per_pass"].append(round(ppp, 4))
+
+        if order == "stock_first":
+            sf_ratios.append(round(ratio, 4))
+        elif order == "patched_first":
+            pf_ratios.append(round(ratio, 4))
+
+    check(errors, d.get("stock_first_pairs") == len(sf_ratios), "stock_first_pairs count mismatch")
+    check(errors, d.get("patched_first_pairs") == len(pf_ratios), "patched_first_pairs count mismatch")
+    check(errors, len(sf_ratios) == len(pf_ratios) and len(sf_ratios) > 0, "pair order must be balanced")
+
+    summary = d.get("summary") or {}
+    for metric_name, values in metrics.items():
+        if not values:
+            errors.append(f"empty metric series: {metric_name}")
+            continue
+        sec = summary.get(metric_name) or {}
+        expected = {
+            "median": float(statistics.median(values)),
+            "min": float(min(values)),
+            "max": float(max(values)),
+            "p95": percentile(values, 95),
+        }
+        tol = 0.5 if metric_name.endswith("_bytes") else 0.02
+        for stat_key, exp_val in expected.items():
+            got = sec.get(stat_key)
+            check(
+                errors,
+                got is not None and approx_eq(float(got), exp_val, tol),
+                f"summary.{metric_name}.{stat_key} mismatch (got={got}, expected={exp_val:.4f})",
+            )
+
+    if sf_ratios:
+        exp_sf = float(statistics.median(sf_ratios))
+        check(
+            errors,
+            approx_eq(float(summary.get("stock_first_median_ratio", -1)), exp_sf, 0.02),
+            f"summary.stock_first_median_ratio mismatch (got={summary.get('stock_first_median_ratio')}, expected={exp_sf:.4f})",
+        )
+    if pf_ratios:
+        exp_pf = float(statistics.median(pf_ratios))
+        check(
+            errors,
+            approx_eq(float(summary.get("patched_first_median_ratio", -1)), exp_pf, 0.02),
+            f"summary.patched_first_median_ratio mismatch (got={summary.get('patched_first_median_ratio')}, expected={exp_pf:.4f})",
+        )
+
+    med_ratio = float(statistics.median(metrics["p99_speedup_ratio"])) if metrics["p99_speedup_ratio"] else 0.0
+    med_sf = float(statistics.median(sf_ratios)) if sf_ratios else 0.0
+    med_pf = float(statistics.median(pf_ratios)) if pf_ratios else 0.0
+    med_ppp = float(statistics.median(metrics["patched_bulk_pages_per_pass"])) if metrics["patched_bulk_pages_per_pass"] else 0.0
+    detail = (
+        f"ver={d.get('virtax_target')}, {passed_count}/{pairs_total} pairs "
+        f"({len(sf_ratios)}sf/{len(pf_ratios)}pf), "
+        f"median={med_ratio:.1f}x (sf={med_sf:.1f}x, pf={med_pf:.1f}x), "
+        f"bulk={med_ppp:.2f} pg/pass"
+    )
+    return errors, detail
+
+
+def verify_kernel_tests_log(path: Path) -> tuple[list[str], str]:
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING"
+
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"test result:\s+ok\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;", text)
+    check(errors, m is not None, "missing 'test result: ok. N passed; M failed;' summary line")
+    passed = int(m.group(1)) if m else 0
+    failed = int(m.group(2)) if m else -1
+    check(errors, passed == 7, f"expected 7 passed kernel tests, got {passed}")
+    check(errors, failed == 0, f"expected 0 failed kernel tests, got {failed}")
+
+    test_starts = re.findall(r"^test\s+away::\S+\s+\.\.\.\s+", text, re.M)
+    ok_markers = re.findall(r"(?:^test\s+away::\S+\s+\.\.\.\s+ok$|^ok$)", text, re.M)
+    failed_lines = re.findall(r"\bFAILED\b", text)
+    check(errors, len(test_starts) == 7, f"expected 7 test entries in log, found {len(test_starts)}")
+    check(errors, len(ok_markers) == 7, f"expected 7 ok test outcomes in log, found {len(ok_markers)}")
+    check(errors, len(failed_lines) == 0, f"found FAILED markers in log: {len(failed_lines)}")
+
+    detail = f"{passed}/7 passed, {failed} failed"
+    return errors, detail
+
+
+KASAN_LOCKDEP_SPLAT_RE = re.compile(
+    r"BUG:\s*KASAN"
+    r"|WARNING:"
+    r"|possible circular locking dependency"
+    r"|inconsistent lock state"
+    r"|sleeping function called from invalid context"
+    r"|Oops:"
+    r"|Kernel panic"
+    r"|\bBUG:"
+    r"|Call Trace:",
+    re.IGNORECASE,
+)
+
+
+def verify_kasan_lockdep_log(path: Path) -> tuple[list[str], str]:
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING"
+
+    text = path.read_text(encoding="utf-8")
+    has_kasan = re.search(r"KernelAddressSanitizer initialized", text) is not None
+    has_lockdep = re.search(r"Lock dependency validator:\s+Copyright", text) is not None
+    check(errors, has_kasan, "missing KASAN initialization banner")
+    check(errors, has_lockdep, "missing lockdep initialization banner")
+    check(errors, re.search(r"virtax-try: loaded:\s+virtax_host\b", text) is not None, "missing module load confirmation")
+    check(errors, re.search(r"virtax-try: unloaded\b", text) is not None, "missing module unload confirmation")
+
+    m = re.search(r"test result:\s+ok\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;", text)
+    check(errors, m is not None, "missing 'test result: ok. N passed; M failed;' summary line")
+    passed = int(m.group(1)) if m else 0
+    failed = int(m.group(2)) if m else -1
+    check(errors, passed == 7, f"expected 7 passed KASAN/lockdep tests, got {passed}")
+    check(errors, failed == 0, f"expected 0 failed KASAN/lockdep tests, got {failed}")
+
+    test_starts = re.findall(r"^test\s+away::\S+\s+\.\.\.\s+", text, re.M)
+    ok_markers = re.findall(r"(?:^test\s+away::\S+\s+\.\.\.\s+ok$|^ok$)", text, re.M)
+    failed_lines = re.findall(r"\bFAILED\b", text)
+    check(errors, len(test_starts) == 7, f"expected 7 test entries in log, found {len(test_starts)}")
+    check(errors, len(ok_markers) == 7, f"expected 7 ok test outcomes in log, found {len(ok_markers)}")
+    check(errors, len(failed_lines) == 0, f"found FAILED markers in log: {len(failed_lines)}")
+
+    splats = KASAN_LOCKDEP_SPLAT_RE.findall(text)
+    check(errors, len(splats) == 0, f"found {len(splats)} KASAN/lockdep/BUG/Oops splat markers: {splats[:5]}")
+    check(errors, "virtax-try: dmesg error scan clean" in text, "missing 'virtax-try: dmesg error scan clean' marker")
+
+    ver_m = re.search(r"virtax-try: running\s+(\S+)", text)
+    kver = ver_m.group(1) if ver_m else "unknown"
+    detail = f"{kver}, KASAN={'ok' if has_kasan else 'MISSING'}, lockdep={'ok' if has_lockdep else 'MISSING'}, {passed}/7 passed, {len(splats)} splats"
+    return errors, detail
+
+
+def print_table(rows: list[tuple[str, str, str]]) -> None:
+    headers = ("Artifact", "Status", "Details")
+    w0 = max(len(headers[0]), *(len(r[0]) for r in rows))
+    w1 = max(len(headers[1]), *(len(r[1]) for r in rows))
+    w2 = max(len(headers[2]), *(len(r[2]) for r in rows))
+    sep = f"+-{'-' * w0}-+-{'-' * w1}-+-{'-' * w2}-+"
+    print(sep)
+    print(f"| {headers[0]:<{w0}} | {headers[1]:<{w1}} | {headers[2]:<{w2}} |")
+    print(sep)
+    for art, status, detail in rows:
+        print(f"| {art:<{w0}} | {status:<{w1}} | {detail:<{w2}} |")
+    print(sep)
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Offline verifier for awayctl proof artifacts.")
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=repo_root / "results",
+        help="Path to results directory (default: <repo>/results)",
+    )
+    parser.add_argument(
+        "--min-pairs",
+        type=int,
+        default=6,
+        help="Minimum even number of pairs required in proof_ab_paired.json (default: 6)",
+    )
+    args = parser.parse_args()
+    rdir: Path = args.results_dir
+
+    rows: list[tuple[str, str, str]] = []
+    all_errors: dict[str, list[str]] = {}
+
+    e1, d1 = verify_proof_json(rdir / "proof.json")
+    rows.append(("proof.json", "PASS" if not e1 else "FAIL", d1))
+    if e1:
+        all_errors["proof.json"] = e1
+
+    e2, d2, single_doc = verify_single_ab(rdir / "proof_ab_kernel.json")
+    rows.append(("proof_ab_kernel.json", "PASS" if not e2 else "FAIL", d2))
+    if e2:
+        all_errors["proof_ab_kernel.json"] = e2
+
+    e3, d3 = verify_paired_ab(rdir / "proof_ab_paired.json", args.min_pairs, single_doc)
+    rows.append(("proof_ab_paired.json", "PASS" if not e3 else "FAIL", d3))
+    if e3:
+        all_errors["proof_ab_paired.json"] = e3
+
+    e4, d4 = verify_kernel_tests_log(rdir / "kernel_tests.log")
+    rows.append(("kernel_tests.log", "PASS" if not e4 else "FAIL", d4))
+    if e4:
+        all_errors["kernel_tests.log"] = e4
+
+    e5, d5 = verify_kasan_lockdep_log(rdir / "kasan_lockdep.log")
+    rows.append(("kasan_lockdep.log", "PASS" if not e5 else "FAIL", d5))
+    if e5:
+        all_errors["kasan_lockdep.log"] = e5
+
+    print_table(rows)
+
+    if all_errors:
+        print("\nVerification failures:")
+        for artifact, errs in all_errors.items():
+            for err in errs:
+                print(f"  [{artifact}] {err}")
+        return 1
+
+    print("\nALL PROOF ARTIFACTS VERIFIED OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 # `virtax_host.ko` Kernel Patch: Tiered Eviction & Away Telemetry
 
-This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.1.21` (`worker/kernel/`):
+This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.1.25` (`worker/kernel/`):
 
 - `0001-tiered-eviction-and-away-stats.patch`
 
@@ -24,7 +24,7 @@ This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.
 ```bash
 git clone https://github.com/boxd-sh/virtax.git virtax-src
 cd virtax-src
-git checkout -b feat/tiered-eviction-away-stats v0.1.21
+git checkout -b feat/tiered-eviction-away-stats v0.1.25
 git apply --check /path/to/awayctl/patches/0001-tiered-eviction-and-away-stats.patch
 git apply /path/to/awayctl/patches/0001-tiered-eviction-and-away-stats.patch
 
@@ -50,15 +50,22 @@ sudo systemctl stop virtax-worker.service
 sudo rmmod virtax_host
 sudo insmod "$PATCHED_KO"
 
-# Optional: run the 7 kernel integration tests (as root)
-TEST_BIN=$(ls -1t target/debug/build/virtax-host-module/*/out/memory-* | head -n 1)
-sudo "$TEST_BIN" --ignored --test-threads=1 \
+# Optional: run the 7 kernel integration tests (as root, using a disk-backed dir, not tmpfs)
+TEST_BIN=$(cargo test --test memory --no-run --message-format=json | python3 -c 'import json,sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("reason") == "compiler-artifact" and m.get("target", {}).get("name") == "memory" and m.get("executable"):
+        print(m["executable"])' | tail -n 1)
+sudo mkdir -p /var/tmp/virtax-test-away
+sudo env VIRTAX_TRY_AWAY_DIR=/var/tmp/virtax-test-away "$TEST_BIN" --ignored --test-threads=1 \
   bulk_evicts_before_normal_and_high \
   pinned_region_never_evicts \
   cow_shared_layer_inherits_max_priority \
   all_pinned_exceeding_keep_does_not_deadlock \
   away_stats_matches_live_keep_and_thrash_counters \
-  region_priority_invalid_args_rejected
+  region_priority_invalid_args_rejected \
+  bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling
+sudo rm -rf /var/tmp/virtax-test-away
 
 sudo systemctl start virtax-worker.service
 sudo awayctl status --json
