@@ -71,3 +71,15 @@ sudo rmmod virtax_host
 sudo insmod "$STOCK_KO"
 sudo systemctl start virtax-storage.service virtax-worker.service
 ```
+
+## License
+
+The patch changes files of [Virtax](https://github.com/boxd-sh/virtax), which stay under Virtax's own licenses, and the changes to them are offered under the same:
+
+| Patched files in `worker/kernel/` | License |
+| :--- | :--- |
+| `zig/Away.zig`, `zig/Layer.zig`, `zig/Region.zig`, `zig/control.zig` | GPL-2.0-only |
+| `zig/abi.zig` | GPL-2.0-only OR MIT |
+| `src/*.rs`, `tests/memory/away.rs` | PolyForm Noncommercial 1.0.0 with the Virtax Small Company Exception |
+
+Virtax's [LICENSE](https://github.com/boxd-sh/virtax/blob/v0.1.25/LICENSE) and [REUSE.toml](https://github.com/boxd-sh/virtax/blob/v0.1.25/REUSE.toml) are what applies.

@@ -16,6 +16,16 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
 
+## What is new
+
+This project was started during the hackathon (first commit: 26 December 2026). This is what it adds to Virtax:
+
+- **Eviction tiers in the host module**: Virtax evicts the coldest pages of any machine. The [patch](patches/0001-tiered-eviction-and-away-stats.patch) gives each region a tier (`bulk`, `normal`, `high`, `pinned`), and a snapshot layer that machines share takes the highest of theirs. It adds two ioctls, `REGION_PRIORITY(17)` and `AWAY_STATS(18)`, 9 kernel tests and a measurement of what an eviction costs. It applies to `v0.1.25`.
+- **The `awayctl` CLI**: Changes `keep` on a running host, shows memory per machine and per shared layer, checks that a host is ready for a module swap, and tunes `keep` from memory pressure. This part runs on the unmodified module, over ioctls Virtax already has.
+- **The proofs**: Scripts for the stock and patched A/B runs, the KASAN + lockdep kernel and the module builds, a verifier for the recorded results, CI that loads the patched module, and the [replay page](https://alvinagustus.github.io/awayctl/).
+
+The put-away mechanism, its clock sweep and backing file, and `/dev/virtax-control` with its other ioctls are Virtax's own.
+
 ## Dual-mode architecture
 
 `awayctl` detects kernel capabilities automatically at runtime via `AWAY_STATS(18)` (`features = 0x3`), so one binary covers both deployment modes:
@@ -284,4 +294,14 @@ bash bench/prove.sh
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Everything here except the patch is MIT. See [LICENSE](LICENSE).
+
+The patch changes files of [Virtax](https://github.com/boxd-sh/virtax), which stay under Virtax's own licenses, and the changes to them are offered under the same:
+
+| Patched files in `worker/kernel/` | License |
+| :--- | :--- |
+| `zig/Away.zig`, `zig/Layer.zig`, `zig/Region.zig`, `zig/control.zig` | GPL-2.0-only |
+| `zig/abi.zig` | GPL-2.0-only OR MIT |
+| `src/*.rs`, `tests/memory/away.rs` | PolyForm Noncommercial 1.0.0 with the Virtax Small Company Exception |
+
+Virtax's [LICENSE](https://github.com/boxd-sh/virtax/blob/v0.1.25/LICENSE) and [REUSE.toml](https://github.com/boxd-sh/virtax/blob/v0.1.25/REUSE.toml) are what applies.
