@@ -3,66 +3,133 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>awayctl | Kernel replay</title>
-  <link rel="icon" href="data:,">
+  <title>awayctl: choose which VMs stay in RAM</title>
+  <meta name="description" content="awayctl is a command-line tool and a kernel patch for Virtax. It keeps the microVMs you care about in RAM when a server runs out of memory.">
+  <meta name="theme-color" content="#0b0c0e">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cpath fill='%231744c2' d='M0 12 22 1l22 11-22 11zM0 17l22 11 22-11v5L22 33 0 22zM0 27l22 11 22-11v5L22 43 0 32z'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/InstrumentSans-Bold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header>
-    <div class="row">
-      <h1><svg width="46" height="44" viewBox="0 0 46 44" aria-hidden="true"><path fill="currentColor" d="M0 12 22 1l22 11-22 11zM0 17l22 11 22-11v5L22 33 0 22zM0 27l22 11 22-11v5L22 43 0 32z"/></svg>awayctl</h1>
-      <p id="intro" role="status">Loading recorded kernel results…</p>
-      <nav><a href="https://github.com/Alvinagustus/awayctl">GitHub</a><a href="https://youtu.be/9EreEbWb7mw">YouTube demo</a></nav>
-    </div>
-    <noscript>Enable JavaScript to replay the recorded results.</noscript>
-  </header>
-  <main hidden>
-    <nav id="views" aria-label="Evidence">
-      <a href="#pairs">A/B replay</a><a href="#watch">Watch</a><a href="#cow">CoW audit</a><a href="#logs">Kernel logs</a>
+  <a class="skip" href="#results">Skip to the results</a>
+  <header class="band ink">
+    <nav class="bar" aria-label="Main">
+      <a class="brand" href="#top"><svg viewBox="0 0 44 44" aria-hidden="true"><path fill="currentColor" d="M0 12 22 1l22 11-22 11zM0 17l22 11 22-11v5L22 33 0 22zM0 27l22 11 22-11v5L22 43 0 32z"/></svg>awayctl</a>
+      <a href="#results">Results</a><a href="#commands">Commands</a><a href="#evidence">Evidence</a><a href="#install">Install</a>
+      <a class="out" href="https://github.com/Alvinagustus/awayctl">GitHub</a>
     </nav>
-    <aside><h2>Recorded results</h2><div id="summary"></div><a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></aside>
-    <section id="pairs">
-      <div class="row"><h2>Eviction under pressure</h2><button class="play" id="playPairs">Play pairs</button></div>
-      <div id="choices"></div>
-      <strong id="order" role="status"></strong>
-      <div class="row"><h3>VM-A latency (µs)</h3><div><button id="log">Log</button> <button id="linear">Linear</button></div></div>
-      <div id="latency"></div>
-      <div class="row"><h3>Memory placement</h3><div><button id="pre_probe">Pre-probe</button> <button id="post_probe">Post-probe</button></div></div>
-      <p>The patch pins VM-A and assigns VM-B to the bulk tier. Pinned pages stay in RAM, so the patched host holds more than keep. <a href="https://github.com/Alvinagustus/awayctl#readme">Workload sizes</a></p>
-      <div id="memory" class="split"></div>
-      <h3>Patched kernel · AWAY_STATS(18) deltas</h3>
-      <dl id="stats"></dl>
-      <h3>Pressure by pair</h3>
-      <div id="trials"></div>
-      <p id="stamp"></p>
-    </section>
-    <section id="watch" hidden>
-      <div class="row"><h2>Watch hysteresis</h2><a href="./results/proof.json">proof.json</a></div>
-      <p id="watchSummary"></p>
-      <div class="toolbar"><button class="play" id="playWatch">Play ticks</button><input type="range" min="0" value="0" id="tick" aria-label="Recorded event"><output for="tick" id="position"></output></div>
-      <div id="chart"></div>
-      <div class="row"><strong id="event" role="status"></strong><span id="time"></span></div>
-      <p id="reason"></p>
-      <details><summary>Recorded event</summary><pre id="raw"></pre></details>
-    </section>
-    <section id="cow" hidden>
-      <div class="row"><h2>Copy-on-write attribution</h2><a href="./results/proof.json">proof.json</a></div>
-      <p id="delta"></p>
-      <div class="split"><div id="regions"></div><div id="layers"></div></div>
-      <h3>Drain audit</h3><p id="audit"></p>
-      <h3>Zero-drain keep</h3><p id="keep"></p>
-    </section>
-    <section id="logs" hidden>
-      <h2>Kernel verification</h2><p id="checks"></p>
-      <div class="toolbar">
-        <select id="source" aria-label="Log file"><option>kasan_lockdep.log</option><option>kernel_tests.log</option></select>
-        <label>Filter <input id="filter" type="search" placeholder="e.g. pinned"></label>
-        <label><input type="checkbox" id="markers"> Proof markers only</label>
+    <div class="hero" id="top">
+      <div class="pitch">
+        <h1>Choose which VMs stay in RAM.</h1>
+        <p>When a Virtax server runs low on memory, it moves pages of its microVMs to SSD, even those of the VM you care about. awayctl is a command-line tool and a kernel patch that let you decide who gives way.</p>
+        <p class="links"><a class="button" href="#install">Install awayctl</a><a href="https://youtu.be/9EreEbWb7mw">Watch the 3 minute demo</a></p>
       </div>
-      <div class="row"><output id="matches"></output><a id="download">Open raw log</a></div>
-      <pre id="lines" tabindex="0" role="region" aria-label="Recorded kernel log"></pre>
+      <figure class="machine">
+        <div class="controls">
+          <div class="switch" role="group" aria-label="Kernel module"><button id="stock" aria-pressed="true">Stock Virtax</button><button id="patched" aria-pressed="false">VM-A pinned</button></div>
+          <button id="again">Replay</button>
+        </div>
+        <canvas id="pages" role="img" aria-label="Memory of two VMs, one cell for every 4 MiB"></canvas>
+        <dl id="readout" aria-live="off"></dl>
+        <figcaption>One cell is 4 MiB. Where the cells end up is the measured median of six runs; the way there is drawn.</figcaption>
+      </figure>
+    </div>
+    <p id="status" role="status">Loading the recorded results.</p>
+    <noscript><p>This page draws recorded results with JavaScript. The files are in <a href="./results/proof_ab_paired.json">results/</a>.</p></noscript>
+  </header>
+  <canvas class="edge" data-from="#0b0c0e" data-to="#ecece9" aria-hidden="true"></canvas>
+
+  <main>
+    <section class="band paper" id="results">
+      <h2>Same server, same pressure</h2>
+      <p class="lead">A noisy neighbor writes 1.5 GiB on a server that may hold 256 MiB. This is what the other VM feels.</p>
+      <div class="versus" id="versus"></div>
+      <div class="chart-head"><h3>All six pairs, p99 memory latency of VM-A</h3><div id="choices" role="group" aria-label="Pair"></div></div>
+      <div id="chart"></div>
+      <div id="pair" class="ruled"></div>
+      <p class="cost" id="cost"></p>
+      <p class="source"><span id="stamp"></span> <a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></p>
+    </section>
+
+    <section class="band paper" id="commands">
+      <h2>What you can do with it</h2>
+      <article>
+        <div><h3>Pin the VMs that matter</h3><p>Give every VM a tier. Under pressure the kernel empties the lowest tier first and never touches what is pinned.</p><p class="need">Needs the kernel patch</p></div>
+        <pre tabindex="0"><b>$ sudo awayctl pin mch_b7ab3a0d828f80d44260</b>
+Updated region 'region-13' eviction priority: normal -&gt; <i class="a">pinned</i>
+<b>$ sudo awayctl priority mch_3f4a4aa55564c72779b4 bulk</b>
+Updated region 'region-14' eviction priority: normal -&gt; <i class="b">bulk</i></pre>
+      </article>
+      <ol class="tiers" aria-label="Eviction order"><li><b>bulk</b>goes first</li><li><b>normal</b>the default</li><li><b>high</b>goes last</li><li><b>pinned</b>stays in RAM</li></ol>
+      <article>
+        <div><h3>Change the RAM limit live</h3><p>Set <code>keep</code>, the memory all VMs together may hold, while they run. The usual way is to edit the cluster file, then drain and restart the worker.</p><p class="need">Works on stock Virtax</p></div>
+        <pre tabindex="0"><b>$ awayctl keep 256MiB</b>
+Updated put_away atomically (zero drain):
+  file      : /var/lib/virtax/away/memory
+  prev keep : 4.00 GiB (4294967296 B)
+  requested : 256.00 MiB (268435456 B)
+  keeping   : <i>256.00 MiB</i> (268435456 B)
+  room      : 4.00 GiB (4294967296 B)
+  latency   : <i>10 us</i></pre>
+      </article>
+      <article>
+        <div><h3>See which VM uses what</h3><p>Memory per VM, in RAM and on SSD, with snapshot layers that VMs share counted once.</p><p class="need">Works on stock Virtax, tiers need the patch</p></div>
+        <pre tabindex="0"><b>$ sudo awayctl top</b>
+MACHINE            REGION        PRIO   HELD(RAM)  AWAY(SWAP)
+mch_3f4a4aa5556... region-14     <i class="b">bulk</i>  104.16 MiB         0 B
+mch_b7ab3a0d828... region-13   <i class="a">pinned</i>   95.98 MiB         0 B</pre>
+      </article>
+      <p class="source">Output recorded on live hosts. The table is narrowed to its first columns; the <a href="https://github.com/Alvinagustus/awayctl#commands">README lists every command</a>.</p>
     </section>
   </main>
+
+  <canvas class="edge" data-from="#ecece9" data-to="#0b0c0e" aria-hidden="true"></canvas>
+  <section class="band ink" id="evidence">
+    <h2>Check it yourself</h2>
+    <p class="lead">The measured numbers on this page are read from files recorded on a real server. Open them here.</p>
+    <div class="ruled" id="checks"></div>
+    <div id="views" role="tablist" aria-label="Recordings">
+      <button role="tab" id="t-logs" aria-controls="logs">Kernel logs</button><button role="tab" id="t-watch" aria-controls="watch">Automatic limit</button><button role="tab" id="t-cow" aria-controls="cow">Shared memory</button>
+    </div>
+    <div id="logs" role="tabpanel" aria-labelledby="t-logs">
+      <div class="tools">
+        <label>File <select id="source"><option>kasan_lockdep.log</option><option>kernel_tests.log</option><option>virtax_suite.log</option><option>eviction_cost.log</option></select></label>
+        <label>Filter <input id="filter" type="search" placeholder="pinned"></label>
+        <label class="check"><input type="checkbox" id="markers" checked> Key lines only</label>
+        <output id="matches"></output><a id="download">Open the file</a>
+      </div>
+      <pre id="lines" tabindex="0" role="region" aria-label="Recorded log"></pre>
+    </div>
+    <div id="watch" role="tabpanel" aria-labelledby="t-watch" hidden>
+      <p id="watchSummary"></p>
+      <div class="tools"><button id="playWatch">Play</button><input type="range" min="0" value="0" id="tick" aria-label="Recorded step"><output for="tick" id="position"></output></div>
+      <div id="traces"></div>
+      <p id="event" role="status"></p>
+      <details><summary>The recorded event</summary><pre id="raw"></pre></details>
+    </div>
+    <div id="cow" role="tabpanel" aria-labelledby="t-cow" hidden>
+      <p id="delta"></p>
+      <div class="tables"><div id="regions"></div><div id="layers"></div></div>
+      <p id="audit"></p><p id="keep"></p>
+    </div>
+  </section>
+
+  <section class="band blue" id="install">
+    <div>
+      <h2>Run it on your worker</h2>
+      <p>You need a Linux x86-64 Virtax worker with <code>put_away</code> set up, root, and Rust. The commands that need no patch work right away.</p>
+      <p>The <a href="https://github.com/Alvinagustus/awayctl/blob/main/patches/README.md">kernel patch</a> is for Virtax v0.1.25 and lacks two later upstream fixes that keep VMs apart. Use it to evaluate, not for VMs of different tenants.</p>
+    </div>
+    <div class="copy"><button id="copy">Copy</button><pre id="commandsToCopy" tabindex="0">git clone https://github.com/Alvinagustus/awayctl.git
+cd awayctl
+cargo build --release
+sudo install -m 755 target/release/awayctl /usr/local/bin/awayctl
+sudo awayctl status</pre></div>
+  </section>
+  <footer class="band ink">
+    <p>Built for the <a href="https://virtax.dev/hackathon/">virtax holiday hackathon</a>. The tool is MIT; the patch follows <a href="https://github.com/Alvinagustus/awayctl#license">the licenses of Virtax</a>.</p>
+    <p><a href="https://github.com/Alvinagustus/awayctl">GitHub</a><a href="https://youtu.be/9EreEbWb7mw">Video</a></p>
+  </footer>
 </body>
 </html>
