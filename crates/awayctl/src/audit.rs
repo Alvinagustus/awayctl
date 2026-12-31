@@ -252,7 +252,7 @@ pub fn run_audit(
                         layer_depth: None,
                         in_held_json: None,
                         message: format!(
-                            "pinned_exceeds_keep: host in_memory ({} B) exceeds keep ceiling ({} B) with {} pinned region(s) active (soft ceiling may be engaged; no deadlock)",
+                            "pinned_exceeds_keep: host in_memory ({} B) is over the keep ceiling ({} B) with {} pinned region(s) set (pinned pages are never evicted, so keep is a soft ceiling; also seen briefly while eviction catches up)",
                             stats.in_memory_bytes, keep_bytes, stats.pinned_regions
                         ),
                     });

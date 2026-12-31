@@ -324,16 +324,22 @@ pub fn print_keep_human(res: &KeepOutput) {
 
     if let (false, Some(req_bytes)) = (res.disabled, res.requested_keep_bytes) {
         println!();
-        println!("To persist across virtax-worker restarts, set in cluster.toml:");
-        println!("  [worker.put_away]");
-        println!("  file = {:?}", res.file);
-        if let Some(size_bytes) = res.backing_size_bytes {
-            println!("  size = \"{}\"", format_bytes_exact(size_bytes));
-        } else {
-            println!("  size = \"<backing-file-size>\"");
-        }
-        println!("  keep = \"{}\"", format_bytes_exact(req_bytes));
+        println!("To keep it across virtax-worker restarts, give the worker's [[worker]] block in");
+        println!("cluster.toml this line and run virtax-install up:");
+        println!(
+            "  {}",
+            put_away_setting(&res.file, res.backing_size_bytes, req_bytes)
+        );
     }
+}
+
+/// The worker setting as docs.virtax.dev/internals/placement-and-memory writes it.
+fn put_away_setting(file: &str, size_bytes: Option<u64>, keep_bytes: u64) -> String {
+    let size = size_bytes.map_or("<backing-file-size>".to_string(), format_bytes_exact);
+    format!(
+        "put_away = {{ file = {file:?}, size = \"{size}\", keep = \"{}\" }}",
+        format_bytes_exact(keep_bytes)
+    )
 }
 
 pub fn print_priority_human(res: &PriorityOutput) {
@@ -349,6 +355,14 @@ pub fn print_priority_human(res: &PriorityOutput) {
             "Updated region '{}' eviction priority: {} -> {}",
             res.region, res.previous, res.priority
         );
+    }
+}
+
+fn format_keep(keep_bytes: u64) -> String {
+    if keep_bytes == awayctl_sys::NO_LIMIT {
+        "unlimited".to_string()
+    } else {
+        format_bytes(keep_bytes)
     }
 }
 
@@ -382,8 +396,8 @@ pub fn format_watch_line(d: &WatchDecision) -> String {
         format_bytes(d.room_bytes),
         format_bytes(d.in_memory_bytes),
         format_bytes(d.put_away_bytes),
-        format_bytes(d.old_keep_bytes),
-        format_bytes(d.new_keep_bytes),
+        format_keep(d.old_keep_bytes),
+        format_keep(d.new_keep_bytes),
         d.reason
     )
 }
@@ -395,4 +409,20 @@ fn truncate(s: &str, max: usize) -> String {
     let keep = max.saturating_sub(3);
     let prefix: String = s.chars().take(keep).collect();
     format!("{prefix}...")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::put_away_setting;
+
+    #[test]
+    fn put_away_setting_is_the_documented_inline_table() {
+        let line = put_away_setting("/var/lib/virtax/away/memory", Some(4 << 30), 256 << 20);
+        assert_eq!(
+            line,
+            r#"put_away = { file = "/var/lib/virtax/away/memory", size = "4GiB", keep = "256MiB" }"#
+        );
+        let parsed: toml::Table = line.parse().unwrap();
+        assert_eq!(parsed["put_away"]["keep"].as_str(), Some("256MiB"));
+    }
 }

@@ -4,6 +4,10 @@
 use std::mem::{offset_of, size_of};
 
 pub const PAGE_SIZE: u64 = 4096;
+/// The smallest `keep` a host can run machines under. An instruction that reads
+/// one page and writes another needs both in memory at once; with a ceiling
+/// below two pages each evicts the other and the vCPU never finishes it.
+pub const MIN_KEEP: u64 = 2 * PAGE_SIZE;
 pub const NO_LIMIT: u64 = u64::MAX;
 pub const MOST_LAYERS: usize = 64;
 pub const NAME_LEN: usize = 64;

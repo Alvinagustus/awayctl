@@ -170,11 +170,10 @@ pub fn execute_keep(
     if !disabled && requested_keep_bytes == Some(awayctl_sys::NO_LIMIT) {
         bail!("refusing u64::MAX keep ceiling; pass --disable to remove the keep limit");
     }
-    if !disabled && requested_keep_bytes.is_some_and(|k| k < awayctl_sys::PAGE_SIZE) && !allow_zero
-    {
+    if !disabled && requested_keep_bytes.is_some_and(|k| k < awayctl_sys::MIN_KEEP) && !allow_zero {
         bail!(
-            "refusing keep < {} B (virtax_host.ko truncates keep / 4096 to 0 pages, forcing all guest memory to SSD); pass --allow-zero to confirm, or --disable to remove the keep limit",
-            awayctl_sys::PAGE_SIZE
+            "refusing keep < {} B: a machine can need two pages in memory at once, so running machines may stall under a smaller ceiling; pass --allow-zero to confirm on a host with no running machines, or --disable to remove the keep limit",
+            awayctl_sys::MIN_KEEP
         );
     }
     let keep_arg = if disabled { None } else { requested_keep_bytes };
@@ -341,7 +340,7 @@ mod tests {
         assert!(execute_keep(
             &mock,
             "/var/lib/virtax/away/memory",
-            Some(2048),
+            Some(awayctl_sys::MIN_KEEP - 1),
             None,
             KeepSource::None,
             None,
@@ -350,6 +349,17 @@ mod tests {
         )
         .is_err());
         assert!(mock.with_put_away_calls().is_empty());
+        assert!(execute_keep(
+            &MockControl::default(),
+            "/var/lib/virtax/away/memory",
+            Some(awayctl_sys::MIN_KEEP),
+            None,
+            KeepSource::None,
+            None,
+            false,
+            false,
+        )
+        .is_ok());
 
         let zero_ok = execute_keep(
             &mock,

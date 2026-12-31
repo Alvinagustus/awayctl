@@ -283,9 +283,8 @@ fn audit_pinned_exceeds_keep_boundary_matrix() {
         .any(|f| f.kind == "pinned_exceeds_keep"
             && f.severity == AuditSeverity::Warning
             && f.message.contains("host in_memory (")
-            && f.message.contains("exceeds keep ceiling (")
-            && f.message
-                .contains("soft ceiling may be engaged; no deadlock")));
+            && f.message.contains("is over the keep ceiling (")
+            && f.message.contains("keep is a soft ceiling")));
 
     // Case 4: keep_bytes == None (NO_LIMIT) with pinned_regions > 0 -> NO warning.
     let no_limit_mock = MockControl {

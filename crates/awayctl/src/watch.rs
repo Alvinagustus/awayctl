@@ -7,10 +7,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use awayctl_sys::{HostHeld, SysError, VirtaxControl, NO_LIMIT, PAGE_SIZE};
+use awayctl_sys::{HostHeld, SysError, VirtaxControl, MIN_KEEP, NO_LIMIT, PAGE_SIZE};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::PsiMetric;
+use crate::output::KeepSource;
 use crate::psi::{read_memory_psi, MemoryPsi};
 
 #[derive(Clone, Debug)]
@@ -30,11 +31,11 @@ pub struct WatchConfig {
 
 impl WatchConfig {
     pub fn validate(&self) -> Result<()> {
-        if self.min_keep_bytes < PAGE_SIZE {
+        if self.min_keep_bytes < MIN_KEEP {
             bail!(
-                "--min-keep ({} B) must be >= {} B (1 page)",
+                "--min-keep ({} B) must be >= {} B (2 pages)",
                 self.min_keep_bytes,
-                PAGE_SIZE
+                MIN_KEEP
             );
         }
         if self.max_keep_bytes == NO_LIMIT {
@@ -180,6 +181,21 @@ pub fn resolve_initial_keep(
     let raw = explicit.or(worker_keep).unwrap_or(max_keep);
     let aligned = (raw / PAGE_SIZE) * PAGE_SIZE;
     aligned.clamp(min_keep, max_keep)
+}
+
+/// Resolve the `keep` that `--restore-on-exit` puts back. A module that reports
+/// no ceiling had none, so that is what is restored (`NO_LIMIT`); `initial_keep`
+/// only stands in when the ceiling in force could not be read at all.
+pub fn resolve_restore_keep(
+    active_keep: Option<u64>,
+    source: KeepSource,
+    initial_keep: u64,
+) -> u64 {
+    match (active_keep, source) {
+        (Some(keep), _) => keep,
+        (None, KeepSource::Kernel) => NO_LIMIT,
+        (None, _) => initial_keep,
+    }
 }
 
 /// Pure hysteresis state machine for adaptive `keep` control.
@@ -415,7 +431,8 @@ fn apply_decision(
     if dry_run {
         return Ok(decision.new_keep_bytes);
     }
-    let res = control.put_away(backing_file, Some(decision.new_keep_bytes))?;
+    let keep = Some(decision.new_keep_bytes).filter(|&k| k != NO_LIMIT);
+    let res = control.put_away(backing_file, keep)?;
     let effective = res.keeping_bytes.unwrap_or(decision.new_keep_bytes);
     decision.applied = true;
     decision.ioctl_us = Some(res.latency_us);
@@ -424,7 +441,10 @@ fn apply_decision(
     Ok(effective)
 }
 
+/// Write one decision to the log and to `out`. A reader that went away is an
+/// error for the caller to stop on, not a panic, so that the restore still runs.
 fn emit_decision(
+    out: &mut dyn Write,
     file_logger: &mut Option<std::fs::File>,
     json_mode: bool,
     decision: &WatchDecision,
@@ -434,14 +454,14 @@ fn emit_decision(
         writeln!(logger, "{json_line}")?;
         logger.flush()?;
     }
-    if json_mode {
-        println!("{json_line}");
-        let _ = std::io::stdout().flush();
+    let line = if json_mode {
+        json_line
     } else {
-        println!("{}", crate::output::format_watch_line(decision));
-        let _ = std::io::stdout().flush();
-    }
-    Ok(())
+        crate::output::format_watch_line(decision)
+    };
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .context("failed to write to stdout")
 }
 
 /// Run the closed-loop PSI + room hysteresis watch loop until `SIGINT`/`SIGTERM`.
@@ -457,14 +477,42 @@ pub fn run_watch(
     json_mode: bool,
     cfg: WatchConfig,
 ) -> Result<()> {
-    let mut controller = WatchController::new(cfg)?;
+    let controller = WatchController::new(cfg)?;
     let running = Arc::new(AtomicBool::new(true));
     let flag = Arc::clone(&running);
     ctrlc::set_handler(move || {
         flag.store(false, Ordering::SeqCst);
     })
     .context("failed to register SIGINT/SIGTERM handler")?;
+    watch_until_stopped(
+        control,
+        backing_file,
+        initial_keep_bytes,
+        sync_initial_keep,
+        restore_keep_bytes,
+        psi_path,
+        log_file,
+        json_mode,
+        controller,
+        &running,
+        &mut std::io::stdout(),
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn watch_until_stopped(
+    control: &dyn VirtaxControl,
+    backing_file: &str,
+    initial_keep_bytes: u64,
+    sync_initial_keep: bool,
+    restore_keep_bytes: Option<u64>,
+    psi_path: &Path,
+    log_file: Option<&Path>,
+    json_mode: bool,
+    mut controller: WatchController,
+    running: &AtomicBool,
+    out: &mut dyn Write,
+) -> Result<()> {
     let mut file_logger = match log_file {
         Some(path) => Some(
             OpenOptions::new()
@@ -499,14 +547,18 @@ pub fn run_watch(
                 stats_enabled = false;
                 if has_thrash_high && !warned_stats_unsupported {
                     warned_stats_unsupported = true;
-                    eprintln!(
+                    let _ = writeln!(
+                        std::io::stderr(),
                         "warning: AWAY_STATS(18) unsupported by loaded virtax_host.ko (-ENOTTY); --thrash-high disabled, continuing in PSI-only mode"
                     );
                 }
                 (None, None)
             }
             Err(err) => {
-                eprintln!("warning: AWAY_STATS(18) poll failed: {err}");
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "warning: AWAY_STATS(18) poll failed: {err}"
+                );
                 (None, None)
             }
         }
@@ -534,8 +586,8 @@ pub fn run_watch(
                 &mut init_decision,
             )?;
             controller.record_change(now);
-            emit_decision(&mut file_logger, json_mode, &init_decision)?;
-            sleep_interruptible(&running, interval);
+            emit_decision(out, &mut file_logger, json_mode, &init_decision)?;
+            sleep_interruptible(running, interval);
         }
 
         while running.load(Ordering::SeqCst) {
@@ -558,8 +610,8 @@ pub fn run_watch(
                 controller.record_change(now);
             }
 
-            emit_decision(&mut file_logger, json_mode, &decision)?;
-            sleep_interruptible(&running, interval);
+            emit_decision(out, &mut file_logger, json_mode, &decision)?;
+            sleep_interruptible(running, interval);
         }
 
         Ok(())
@@ -584,7 +636,7 @@ pub fn run_watch(
             &mut restore_decision,
         ) {
             Ok(_) => {
-                let _ = emit_decision(&mut file_logger, json_mode, &restore_decision);
+                let _ = emit_decision(out, &mut file_logger, json_mode, &restore_decision);
                 Ok(())
             }
             Err(err) => Err(err),
@@ -885,8 +937,10 @@ mod tests {
     #[test]
     fn rejects_unaligned_and_sub_page_watch_bounds() {
         let mut sub_page = base_config();
-        sub_page.min_keep_bytes = 2048;
+        sub_page.min_keep_bytes = PAGE_SIZE;
         assert!(sub_page.validate().is_err());
+        sub_page.min_keep_bytes = MIN_KEEP;
+        assert!(sub_page.validate().is_ok());
 
         let mut unaligned_max = base_config();
         unaligned_max.max_keep_bytes = 4_000_000_000;
@@ -976,6 +1030,74 @@ mod tests {
         assert!(bad_thrash.validate().is_err());
         bad_thrash.thrash_high = Some(-10.0);
         assert!(bad_thrash.validate().is_err());
+    }
+
+    #[test]
+    fn restore_keep_puts_back_no_limit_only_when_the_kernel_said_so() {
+        let initial = 512 * 1024 * 1024;
+        let live = 256 * 1024 * 1024;
+        assert_eq!(
+            resolve_restore_keep(Some(live), KeepSource::Kernel, initial),
+            live
+        );
+        assert_eq!(
+            resolve_restore_keep(None, KeepSource::Kernel, initial),
+            NO_LIMIT
+        );
+        assert_eq!(
+            resolve_restore_keep(None, KeepSource::None, initial),
+            initial
+        );
+    }
+
+    /// Stands for the read end of a pipe closing, as `awayctl watch | head -1` does.
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn restores_an_unlimited_keep_when_stdout_closes() {
+        let psi_path =
+            std::env::temp_dir().join(format!("awayctl_psi_closed_pipe_{}", std::process::id()));
+        let zero = "avg10=0.00 avg60=0.00 avg300=0.00 total=0";
+        std::fs::write(&psi_path, format!("some {zero}\nfull {zero}\n")).unwrap();
+        let control = awayctl_sys::MockControl {
+            held: held(1024 * 1024 * 1024),
+            ..Default::default()
+        };
+        let initial = 512 * 1024 * 1024;
+        let err = watch_until_stopped(
+            &control,
+            "/away/memory",
+            initial,
+            true,
+            Some(NO_LIMIT),
+            &psi_path,
+            None,
+            true,
+            WatchController::new(base_config()).unwrap(),
+            &AtomicBool::new(true),
+            &mut ClosedPipe,
+        )
+        .unwrap_err();
+        let _ = std::fs::remove_file(&psi_path);
+
+        assert!(format!("{err:#}").contains("failed to write to stdout"));
+        assert_eq!(
+            control.with_put_away_calls(),
+            vec![
+                ("/away/memory".to_string(), Some(initial)),
+                ("/away/memory".to_string(), None),
+            ],
+            "the ceiling set at startup is undone, back to no limit"
+        );
     }
 
     #[test]

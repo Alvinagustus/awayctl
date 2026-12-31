@@ -14,10 +14,10 @@ use awayctl::output::{
     print_status_human, print_top_human, StatusOutput,
 };
 use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
-use awayctl::watch::{resolve_initial_keep, run_watch, WatchConfig};
+use awayctl::watch::{resolve_initial_keep, resolve_restore_keep, run_watch, WatchConfig};
 use awayctl::{
     execute_keep, execute_priority, resolve_backing_file, resolve_live_keep,
-    resolve_priority_target,
+    resolve_priority_target, KeepSource,
 };
 use awayctl_sys::{DeviceControl, VirtaxControl};
 use clap::Parser;
@@ -237,7 +237,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let explicit_initial = args.initial_keep.as_deref().map(parse_bytes).transpose()?;
             let worker_keep = worker_cfg.and_then(|c| c.keep_bytes);
             let control = DeviceControl::open_default()?;
-            let (active_keep, _, _) = resolve_live_keep(&control, worker_keep)?;
+            let (active_keep, keep_source, _) = resolve_live_keep(&control, worker_keep)?;
             let initial_keep = resolve_initial_keep(
                 explicit_initial,
                 active_keep,
@@ -245,11 +245,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 max_keep_bytes,
             );
             let sync_initial_keep = explicit_initial.is_some() || active_keep != Some(initial_keep);
-            let restore_keep = if args.restore_on_exit {
-                active_keep.or(Some(initial_keep))
-            } else {
-                None
-            };
+            let restore_keep = args
+                .restore_on_exit
+                .then(|| resolve_restore_keep(active_keep, keep_source, initial_keep));
+            if restore_keep.is_some() && keep_source == KeepSource::None {
+                eprintln!(
+                    "warning: the keep in force is unknown (no AWAY_STATS(18), none in worker.toml); --restore-on-exit will set {initial_keep} B"
+                );
+            }
 
             run_watch(
                 &control,

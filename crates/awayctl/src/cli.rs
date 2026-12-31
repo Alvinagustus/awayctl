@@ -111,7 +111,7 @@ pub struct KeepArgs {
     #[arg(long, conflicts_with_all = ["size", "backing_file", "allow_zero"])]
     pub disable: bool,
 
-    /// Explicitly allow setting keep to 0 bytes (forces all guest memory to SSD)
+    /// Allow a keep below 8 KiB, 0 included. Running machines may stall under it: for a host with none
     #[arg(long)]
     pub allow_zero: bool,
 
@@ -214,7 +214,7 @@ pub struct WatchArgs {
     #[arg(long)]
     pub log_file: Option<PathBuf>,
 
-    /// Restore initial live kernel keep (via AWAY_STATS(18)) or worker.toml keep ceiling when watch exits on SIGINT/SIGTERM
+    /// Put the keep found at startup back when watch exits: the live kernel value, no limit included (AWAY_STATS(18)), or worker.toml's on a stock module
     #[arg(long)]
     pub restore_on_exit: bool,
 
