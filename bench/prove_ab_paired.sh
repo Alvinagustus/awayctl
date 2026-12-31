@@ -18,10 +18,9 @@ SINGLE_HARNESS="$REPO_ROOT/bench/prove_noisy_neighbor.sh"
 
 PAIRS="${PAIRS:-6}"
 VIRTAX_TARGET="${VIRTAX_TARGET:-v0.1.25}"
-STOCK_KO="${STOCK_KO:-/lib/modules/$(uname -r)/updates/dkms/virtax_host.ko}"
-if [[ -z "${PATCHED_KO:-}" ]]; then
-  PATCHED_KO="$(ls -1t /tmp/virtax-v0125/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko "$HOME"/virtax-src/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko 2>/dev/null | head -n 1 || true)"
-fi
+MODULES_DIR="${MODULES_DIR:?set MODULES_DIR to what bench/build_modules.sh built}"
+STOCK_KO="$MODULES_DIR/stock.ko"
+PATCHED_KO="$MODULES_DIR/patched.ko"
 
 if [[ ! "$PAIRS" =~ ^[0-9]+$ || "$PAIRS" -lt 2 || $((PAIRS % 2)) -ne 0 ]]; then
   echo "error: PAIRS must be a positive even integer >= 2, got '$PAIRS'" >&2
@@ -39,8 +38,8 @@ if [[ ! -f "$STOCK_KO" ]]; then
   echo "error: stock virtax_host.ko not found at $STOCK_KO" >&2
   exit 1
 fi
-if [[ -z "$PATCHED_KO" || ! -f "$PATCHED_KO" ]]; then
-  echo "error: patched virtax_host.ko not found" >&2
+if [[ ! -f "$PATCHED_KO" ]]; then
+  echo "error: patched virtax_host.ko not found at $PATCHED_KO" >&2
   exit 1
 fi
 
@@ -119,8 +118,7 @@ for i in $(seq 1 "$PAIRS"); do
   if ! ORDER="$order" \
        VIRTAX_VERSION="$VIRTAX_TARGET" \
        AWAYCTL="$AWAYCTL" \
-       STOCK_KO="$STOCK_KO" \
-       PATCHED_KO="$PATCHED_KO" \
+       MODULES_DIR="$MODULES_DIR" \
        RESULTS_PATH="$pair_json" \
        bash "$SINGLE_HARNESS"; then
     echo "[paired] WARNING: pair $i ($order) exited non-zero" >&2
@@ -143,7 +141,7 @@ done
 restore_patched_module
 sudo "$AWAYCTL" audit --drain-check
 
-python3 - "$PAIRED_RESULTS_PATH" "$VIRTAX_TARGET" "$KERNEL_RELEASE" "$STOCK_KO" "$PATCHED_KO" \
+python3 - "$PAIRED_RESULTS_PATH" "$VIRTAX_TARGET" "$KERNEL_RELEASE" \
   "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$ANY_PAIR_EXIT_FAILED" "${PAIR_FILES[@]}" <<'PYEOF'
 import json, math, statistics, sys
 from datetime import datetime, timezone
@@ -151,12 +149,10 @@ from datetime import datetime, timezone
 out_path = sys.argv[1]
 virtax_target = sys.argv[2]
 kernel_release = sys.argv[3]
-stock_ko = sys.argv[4]
-patched_ko = sys.argv[5]
-stock_sha = sys.argv[6]
-patched_sha = sys.argv[7]
-any_exit_failed = int(sys.argv[8]) != 0
-pair_paths = sys.argv[9:]
+stock_sha = sys.argv[4]
+patched_sha = sys.argv[5]
+any_exit_failed = int(sys.argv[6]) != 0
+pair_paths = sys.argv[7:]
 
 def percentile(values, p):
     s = sorted(values)
@@ -191,6 +187,8 @@ metrics = {
     "stock_vmb_away_bytes": [],
     "patched_vmb_away_bytes": [],
     "patched_bulk_pages_per_pass": [],
+    "stock_host_in_memory_bytes": [],
+    "patched_host_in_memory_bytes": [],
 }
 
 keep_bytes = None
@@ -202,6 +200,7 @@ for idx, path in enumerate(pair_paths, start=1):
 
     if keep_bytes is None:
         keep_bytes = raw["keep_bytes"]
+        virtax_commit, patch_sha256 = raw["virtax_commit"], raw["patch_sha256"]
 
     order = raw["order"]
     stock = raw["stock"]
@@ -255,6 +254,8 @@ for idx, path in enumerate(pair_paths, start=1):
     metrics["stock_vmb_away_bytes"].append(stock_vmb_away)
     metrics["patched_vmb_away_bytes"].append(patched_vmb_away)
     metrics["patched_bulk_pages_per_pass"].append(bulk_ppp)
+    metrics["stock_host_in_memory_bytes"].append(int(stock["host_mid"]["in_memory"]))
+    metrics["patched_host_in_memory_bytes"].append(int(patched["host_mid"]["in_memory"]))
 
     if order == "stock_first":
         stock_first_ratios.append(ratio)
@@ -277,6 +278,8 @@ summary = {
     "stock_vmb_away_bytes": summarize(metrics["stock_vmb_away_bytes"], 1),
     "patched_vmb_away_bytes": summarize(metrics["patched_vmb_away_bytes"], 1),
     "patched_bulk_pages_per_pass": summarize(metrics["patched_bulk_pages_per_pass"], 4),
+    "stock_host_in_memory_bytes": summarize(metrics["stock_host_in_memory_bytes"], 1),
+    "patched_host_in_memory_bytes": summarize(metrics["patched_host_in_memory_bytes"], 1),
     "stock_first_median_ratio": sf_med,
     "patched_first_median_ratio": pf_med,
 }
@@ -288,8 +291,8 @@ doc = {
     "virtax_target": virtax_target,
     "kernel_release": kernel_release,
     "keep_bytes": keep_bytes,
-    "stock_module": stock_ko,
-    "patched_module": patched_ko,
+    "virtax_commit": virtax_commit,
+    "patch_sha256": patch_sha256,
     "stock_ko_sha256": stock_sha,
     "patched_ko_sha256": patched_sha,
     "pairs_total": len(pairs),

@@ -32,10 +32,9 @@ RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/results}"
 RESULTS_PATH="${RESULTS_PATH:-$RESULTS_DIR/proof_ab_kernel.json}"
 BASE_DISK_NAME="${BASE_DISK_NAME:-spike-base}"
 ALPINE_IMAGE="public.ecr.aws/docker/library/alpine:latest"
-STOCK_KO="${STOCK_KO:-/lib/modules/$(uname -r)/updates/dkms/virtax_host.ko}"
-if [[ -z "${PATCHED_KO:-}" ]]; then
-  PATCHED_KO="$(ls -1t /tmp/virtax-v0125/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko "$HOME"/virtax-src/target/debug/build/virtax-host-module/*/out/module/virtax_host.ko 2>/dev/null | head -n 1 || true)"
-fi
+MODULES_DIR="${MODULES_DIR:?set MODULES_DIR to what bench/build_modules.sh built}"
+STOCK_KO="$MODULES_DIR/stock.ko"
+PATCHED_KO="$MODULES_DIR/patched.ko"
 ORDER="${ORDER:-stock_first}"
 VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.25}"
 KEEP_BYTES="${KEEP_BYTES:-268435456}" # 256MiB
@@ -534,10 +533,24 @@ if [[ ! -f "$STOCK_KO" ]]; then
   echo "error: stock virtax_host.ko not found at $STOCK_KO" >&2
   exit 1
 fi
-if [[ -z "$PATCHED_KO" || ! -f "$PATCHED_KO" ]]; then
-  echo "error: patched virtax_host.ko not found" >&2
+if [[ ! -f "$PATCHED_KO" ]]; then
+  echo "error: patched virtax_host.ko not found at $PATCHED_KO" >&2
   exit 1
 fi
+
+# Both modules have to be the builds their manifest names, from one release: a
+# baseline from another would compare two releases, not the patch.
+python3 - "$MODULES_DIR" "$VIRTAX_VERSION" "$REPO_ROOT/patches/0001-tiered-eviction-and-away-stats.patch" <<'PYEOF'
+import hashlib, json, pathlib, sys
+modules, version, patch = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+built = json.loads((modules / "modules.json").read_text())
+sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+found = {"virtax_version": version, "patch_sha256": sha(patch),
+         "stock_ko_sha256": sha(modules / "stock.ko"), "patched_ko_sha256": sha(modules / "patched.ko")}
+for key, value in found.items():
+    if built[key] != value:
+        sys.exit(f"error: {key} is {value}, but modules.json says {built[key]}: run bench/build_modules.sh again")
+PYEOF
 
 echo "[setup] checking base disk '$BASE_DISK_NAME'..."
 BASE_DISK_ID="$(vx --json disk list | python3 -c "
@@ -562,7 +575,7 @@ if val is None:
     val = (d.get("worker_put_away") or {}).get("keep_bytes")
 print("" if val is None else val)
 ' || true)"
-if [[ "$ORIG_KEEP_FROM_HOST" =~ ^[0-9]+$ && "$ORIG_KEEP_FROM_HOST" -ge 4096 ]]; then
+if [[ "$ORIG_KEEP_FROM_HOST" =~ ^[0-9]+$ && "$ORIG_KEEP_FROM_HOST" -ge 8192 ]]; then
   ORIG_KEEP_BYTES="$ORIG_KEEP_FROM_HOST"
 fi
 echo "[setup] original host keep ceiling: ${ORIG_KEEP_BYTES} B"
@@ -571,7 +584,8 @@ echo "[setup] building static guest probes (latprobe + noisy)..."
 build_latprobe
 build_noisy_writer
 
-DMESG_START="$(sudo dmesg | wc -l)"
+DMESG_MARK="awayctl-ab: start $(date +%s%N)"
+echo "$DMESG_MARK" | sudo tee /dev/kmsg >/dev/null
 KERNEL_RELEASE="$(uname -r)"
 STOCK_KO_SHA256="$(sha256sum "$STOCK_KO" | awk '{print $1}')"
 PATCHED_KO_SHA256="$(sha256sum "$PATCHED_KO" | awk '{print $1}')"
@@ -589,13 +603,16 @@ else
 fi
 
 # Check dmesg across the entire A/B benchmark.
-sudo dmesg | tail -n +"$((DMESG_START + 1))" > "$TMP_DIR/dmesg_ab.txt" || true
+sudo dmesg | sed -n "/$DMESG_MARK/,\$p" > "$TMP_DIR/dmesg_ab.txt"
 DMESG_CLEAN=true
-if grep -iE 'oops|bug:|warning:|rip:|call trace|soft lockup|hard lockup|deadlock|stack-protector' "$TMP_DIR/dmesg_ab.txt" >&2; then
+if [[ ! -s "$TMP_DIR/dmesg_ab.txt" ]]; then
+  echo "error: the kernel log wrapped past the start of the run, so it cannot be called clean" >&2
+  DMESG_CLEAN=false
+elif grep -iE 'oops|bug:|warning:|rip:|call trace|soft lockup|hard lockup|deadlock|stack-protector' "$TMP_DIR/dmesg_ab.txt" >&2; then
   DMESG_CLEAN=false
 fi
 
-python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$STOCK_KO" "$PATCHED_KO" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" <<'PYEOF'
+python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$MODULES_DIR/modules.json" <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
 
@@ -606,13 +623,13 @@ with open(sys.argv[2], "r", encoding="utf-8") as f:
 out_path = sys.argv[3]
 dmesg_clean = sys.argv[4] == "true"
 keep_bytes = int(sys.argv[5])
-stock_ko = sys.argv[6]
-patched_ko = sys.argv[7]
-order = sys.argv[8]
-virtax_version = sys.argv[9]
-kernel_release = sys.argv[10]
-stock_ko_sha256 = sys.argv[11]
-patched_ko_sha256 = sys.argv[12]
+order = sys.argv[6]
+virtax_version = sys.argv[7]
+kernel_release = sys.argv[8]
+stock_ko_sha256 = sys.argv[9]
+patched_ko_sha256 = sys.argv[10]
+with open(sys.argv[11], "r", encoding="utf-8") as f:
+    modules = json.load(f)
 
 stock_vma_away = stock["vm_a"]["away_bytes_peak_pressure"]
 patched_vma_away = patched["vm_a"]["away_bytes_peak_pressure"]
@@ -649,8 +666,8 @@ result = {
     "kernel_release": kernel_release,
     "order": order,
     "keep_bytes": keep_bytes,
-    "stock_module": stock_ko,
-    "patched_module": patched_ko,
+    "virtax_commit": modules["virtax_commit"],
+    "patch_sha256": modules["patch_sha256"],
     "stock_ko_sha256": stock_ko_sha256,
     "patched_ko_sha256": patched_ko_sha256,
     "dmesg_clean": dmesg_clean,
@@ -660,6 +677,8 @@ result = {
         "stock_vma_away_bytes": stock_vma_away,
         "patched_vma_away_bytes": patched_vma_away,
         "patched_vmb_away_bytes": patched_vmb_away,
+        "stock_host_in_memory_bytes": stock["host_mid"]["in_memory"],
+        "patched_host_in_memory_bytes": patched["host_mid"]["in_memory"],
         "stock_vma_baseline_p99_us": stock_base_p99,
         "stock_vma_pressure_p99_us": stock_p99,
         "patched_vma_baseline_p99_us": patched_base_p99,

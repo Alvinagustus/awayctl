@@ -1,5 +1,7 @@
 
-running 7 tests
+running 9 tests
+test away::a_lower_keep_is_enforced_after_priorities_change ... virtax-try: the away thread reached at most 64 MiB in memory in 0 ms (bound 10s)
+ok
 test away::all_pinned_exceeding_keep_does_not_deadlock ... ok
 test away::away_stats_matches_live_keep_and_thrash_counters ... virtax-try: the away thread reached at most 8 MiB in memory in 0 ms (bound 10s)
 ok
@@ -10,9 +12,11 @@ test away::bulk_evicts_before_normal_and_high ... virtax-try: the away thread re
 ok
 test away::cow_shared_layer_inherits_max_priority ... virtax-try: the away thread reached 4 MiB put away in 0 ms (bound 10s)
 ok
+test away::keep_holds_with_a_pinned_region_when_the_file_takes_no_more_pages ... virtax-try: with the file taking no more pages and 1 MiB pinned, at most 36 MiB in memory under a keep of 32 MiB
+ok
 test away::pinned_region_never_evicts ... virtax-try: the away thread reached at most 20 MiB in memory in 0 ms (bound 10s)
 ok
 test away::region_priority_invalid_args_rejected ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 1.32s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 20.06s
 

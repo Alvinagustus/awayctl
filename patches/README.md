@@ -9,9 +9,9 @@ This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.
 - Preserves `VIRTAX_ABI = 2` so stock `virtax-worker` and `virtax-storage` binaries run unmodified.
 - Additive ioctl `REGION_PRIORITY = 17` (`0xC050_7811`, 80 B) to set or query per-region eviction priority (`0 = BULK`, `1 = NORMAL`, `2 = HIGH`, `3 = PINNED`, `0xFFFF_FFFF = QUERY`).
 - Additive ioctl `AWAY_STATS = 18` (`0xC068_7812`, 104 B) returning live `keep_bytes`, memory/away/room byte counts, lock-free monotonic atomic counters (`pages_evicted`, `pages_brought_in`, `bring_faults`, `evict_skips_pinned`, `evict_passes_bulk`, `evict_passes_normal`, `evict_passes_high`), region counts, and `features = 3`.
-- CoW inheritance: `effectivePriority(layer)` computes the max priority across all sharing regions under `kernel.lock`. Unattached layers (`count == 0`) default to `BULK`; widely shared layers (`count > most_sharing`) are treated as non-evictable `PINNED`.
-- Soft-ceiling `.all_pinned` handling across `makeRoom()`, `virtax_away_work()`, and `roomWithin(need, bound_ms)` to prevent deadlock and 2000ms stalls when pinned memory exceeds `keep`.
-- 7 integration tests added to `worker/kernel/tests/memory/away.rs`.
+- CoW inheritance: `rankLayers()` gives each layer the max priority of the regions that share it, in one walk under `kernel.lock`. A layer under no region counts as `BULK`; one under more than `most_sharing` (256) regions counts as `PINNED`.
+- Soft-ceiling `.all_pinned` handling across `makeRoom()`, `virtax_away_work()`, and `roomWithin(need, bound_ms)` to prevent deadlock and 2000 ms stalls when pinned memory exceeds `keep`. A failed write to the put-away file is not taken for "all pinned": `keep` holds, as on the stock module.
+- 9 integration tests added to `worker/kernel/tests/memory/away.rs`.
 
 ## Build Prerequisites
 
@@ -46,28 +46,19 @@ STOCK_KO=$(modinfo -n virtax_host)
 PATCHED_KO=$(ls -1t target/debug/build/virtax-host-module/*/out/module/virtax_host.ko | head -n 1)
 
 sudo awayctl audit --drain-check
-sudo systemctl stop virtax-worker.service
+sudo systemctl stop virtax-worker.service virtax-storage.service
 sudo rmmod virtax_host
 sudo insmod "$PATCHED_KO"
 
-# Optional: run the 7 kernel integration tests (as root, using a disk-backed dir, not tmpfs)
+# Optional: run the 9 kernel integration tests (WORK_DIR, /var/tmp by default, has to be on a disk, not tmpfs)
 TEST_BIN=$(cargo test --test memory --no-run --message-format=json | python3 -c 'import json,sys
 for line in sys.stdin:
     m = json.loads(line)
     if m.get("reason") == "compiler-artifact" and m.get("target", {}).get("name") == "memory" and m.get("executable"):
         print(m["executable"])' | tail -n 1)
-sudo mkdir -p /var/tmp/virtax-test-away
-sudo env VIRTAX_TRY_AWAY_DIR=/var/tmp/virtax-test-away "$TEST_BIN" --ignored --test-threads=1 \
-  bulk_evicts_before_normal_and_high \
-  pinned_region_never_evicts \
-  cow_shared_layer_inherits_max_priority \
-  all_pinned_exceeding_keep_does_not_deadlock \
-  away_stats_matches_live_keep_and_thrash_counters \
-  region_priority_invalid_args_rejected \
-  bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling
-sudo rm -rf /var/tmp/virtax-test-away
+bash /path/to/awayctl/bench/kernel_tests.sh "$TEST_BIN"
 
-sudo systemctl start virtax-worker.service
+sudo systemctl start virtax-storage.service virtax-worker.service
 sudo awayctl status --json
 ```
 
@@ -75,8 +66,8 @@ sudo awayctl status --json
 
 ```bash
 sudo awayctl audit --drain-check
-sudo systemctl stop virtax-worker.service
+sudo systemctl stop virtax-worker.service virtax-storage.service
 sudo rmmod virtax_host
 sudo insmod "$STOCK_KO"
-sudo systemctl start virtax-worker.service
+sudo systemctl start virtax-storage.service virtax-worker.service
 ```

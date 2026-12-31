@@ -196,10 +196,10 @@ index 83dba445c..e8d138a60 100644
          assert_eq!(size_of::<abi::Runs>(), 24);
      }
 diff --git a/worker/kernel/tests/memory/away.rs b/worker/kernel/tests/memory/away.rs
-index 3733c8512..eb40e2182 100644
+index 3733c8512..5a51bdbc7 100644
 --- a/worker/kernel/tests/memory/away.rs
 +++ b/worker/kernel/tests/memory/away.rs
-@@ -3508,3 +3508,310 @@ fn an_export_leaves_the_modules_other_calls_answered_while_it_reads_a_page_put_a
+@@ -3508,3 +3508,460 @@ fn an_export_leaves_the_modules_other_calls_answered_while_it_reads_a_page_put_a
      forgotten(&control, [&shared]);
      drop(away);
  }
@@ -349,6 +349,11 @@ index 3733c8512..eb40e2182 100644
 +        "shared CoW layer inherited PINNED from r_pin and must be skipped"
 +    );
 +    assert_eq!(whole(&m_pin, 30, REGION_PAGES), 0);
++    assert_eq!(
++        control.away_stats().unwrap().bring_faults,
++        after.bring_faults,
++        "no page of the layer the pinned region shares was put away: reading it whole brings none back"
++    );
 +
 +    removed(&control, vec![(r_pin, m_pin), (r_bulk, m_bulk)]);
 +    forgotten(&control, [&shared_layer]);
@@ -510,8 +515,153 @@ index 3733c8512..eb40e2182 100644
 +    removed(&control, vec![(r_pin, m_pin), (r_bulk, m_bulk)]);
 +    stop_putting_away(&control);
 +}
++
++#[test]
++#[ignore = "needs root and the patched host module loaded"]
++fn a_lower_keep_is_enforced_after_priorities_change() {
++    const PINNED_PAGES: u64 = 96 * MIB / PAGE;
++    const BULK_PAGES: u64 = 8 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let file = File::made("tier-lap", 512 * MIB);
++    let keep = 64 * MIB;
++    let _away = put_away(&control, &file, keep);
++
++    // The older layer is last in the module's list, the newer one before it.
++    let (r_old, m_old) = mapped(&control, PINNED_PAGES, &[], &format!("lap-old-{run}"));
++    let (r_new, m_new) = mapped(&control, BULK_PAGES, &[], &format!("lap-new-{run}"));
++    control.set_region_priority(&r_old.name, crate::abi::PRIORITY_BULK).unwrap().unwrap();
++    for index in 0..BULK_PAGES {
++        fill(&m_new, 81, index);
++    }
++    for index in 0..PINNED_PAGES {
++        fill(&m_old, 80, index);
++    }
++    let _ = settled(&control, Asked::InMemoryAtMost(keep));
++
++    // The bulk hand rests on the older layer, which leaves the tier while the newer one enters it.
++    control.set_region_priority(&r_old.name, crate::abi::PRIORITY_PINNED).unwrap().unwrap();
++    control.set_region_priority(&r_new.name, crate::abi::PRIORITY_BULK).unwrap().unwrap();
++    ordered(&control, Some(&file.host()), Some(Bytes(40 * MIB))).unwrap();
++
++    let deadline = Instant::now() + Duration::from_secs(5);
++    while region_away_bytes(&control, &r_new.name) < BULK_PAGES * PAGE && Instant::now() < deadline {
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    assert_eq!(
++        region_away_bytes(&control, &r_new.name),
++        BULK_PAGES * PAGE,
++        "keep was lowered with the machines idle: the whole BULK region must go"
++    );
++    assert_eq!(whole(&m_new, 81, BULK_PAGES), 0);
++    assert_eq!(whole(&m_old, 80, PINNED_PAGES), 0);
++
++    removed(&control, vec![(r_old, m_old), (r_new, m_new)]);
++    stop_putting_away(&control);
++}
++
++/// The file system the test fills: `VIRTAX_TRY_FULL_DIR`, or the put-away directory when it is small enough to fill.
++fn filled_file_system(leave: u64) -> (PathBuf, PathBuf) {
++    let directory = std::env::var_os("VIRTAX_TRY_FULL_DIR").map_or_else(away_directory, PathBuf::from);
++    let path = std::ffi::CString::new(directory.as_os_str().as_encoded_bytes()).unwrap();
++    // SAFETY: an all-zero statvfs is valid, and both pointers live through the call.
++    let space = unsafe {
++        let mut space: libc::statvfs = std::mem::zeroed();
++        assert_eq!(libc::statvfs(path.as_ptr(), &raw mut space), 0);
++        space
++    };
++    assert!(
++        space.f_blocks * space.f_frsize <= 8192 * MIB,
++        "this test fills the file system of {}: give VIRTAX_TRY_FULL_DIR one of at most 8 GiB",
++        directory.display()
++    );
++    let ballast = directory.join("ballast");
++    let taken = space.f_bavail * space.f_frsize - leave;
++    let file = std::fs::File::create(&ballast).unwrap();
++    // SAFETY: the descriptor is open for writing.
++    assert_eq!(unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, i64::try_from(taken).unwrap()) }, 0);
++    (directory, ballast)
++}
++
++#[test]
++#[ignore = "needs root, the patched host module loaded and a small file system to fill"]
++fn keep_holds_with_a_pinned_region_when_the_file_takes_no_more_pages() {
++    const PINNED_PAGES: u64 = MIB / PAGE;
++    const OTHER_PAGES: u64 = 256 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    let (directory, ballast) = filled_file_system(40 * MIB);
++    let file = File(directory.join(format!("virtax-away-unwritten-{run}")));
++    std::fs::File::create(&file.0).and_then(|made| made.set_len(1024 * MIB)).unwrap();
++    let keep = 32 * MIB;
++    let _away = put_away(&control, &file, keep);
++    let (r_pin, m_pin) = mapped(&control, PINNED_PAGES, &[], &format!("unwritten-pin-{run}"));
++    control.set_region_priority(&r_pin.name, crate::abi::PRIORITY_PINNED).unwrap().unwrap();
++    for index in 0..PINNED_PAGES {
++        fill(&m_pin, 90, index);
++    }
++    let (r_other, m_other) = mapped(&control, OTHER_PAGES, &[], &format!("unwritten-other-{run}"));
++
++    let mut most = 0;
++    std::thread::scope(|scope| {
++        let address = m_other.address();
++        let writer = scope.spawn(move || {
++            for index in 0..OTHER_PAGES {
++                fill_at(&address, 91, index);
++            }
++        });
++        let began = Instant::now();
++        while began.elapsed() < Duration::from_secs(4) && !writer.is_finished() {
++            most = most.max(held(&control).in_memory.0);
++            std::thread::sleep(Duration::from_millis(5));
++        }
++        // Room again, so that the writer goes on whatever was measured.
++        std::fs::remove_file(&ballast).unwrap();
++    });
++    println!(
++        "virtax-try: with the file taking no more pages and 1 MiB pinned, at most {} MiB in memory under a keep of {} MiB",
++        most / MIB,
++        keep / MIB
++    );
++    assert!(most <= keep + 8 * MIB, "one pinned page is no leave to pass keep: {most} bytes in memory");
++    assert_eq!(whole(&m_other, 91, OTHER_PAGES), 0);
++
++    removed(&control, vec![(r_pin, m_pin), (r_other, m_other)]);
++    stop_putting_away(&control);
++}
++
++#[test]
++#[ignore = "needs root and the host module loaded; prints what eviction costs"]
++fn eviction_cost_by_region_count() {
++    const PAGES_WRITTEN: u64 = 128 * MIB / PAGE;
++    let run = std::process::id();
++    let control = crate::common::open().unwrap();
++    for others in [0_u32, 64, 256] {
++        let file = File::made("tier-cost", 512 * MIB);
++        let _away = put_away(&control, &file, 64 * MIB);
++        let mut made: Vec<_> = (0..others)
++            .map(|which| mapped(&control, 64, &[], &format!("cost-{which}-{run}")))
++            .collect();
++        for (_, mapping) in &made {
++            fill(mapping, 95, 0);
++        }
++        let (region, mapping) = mapped(&control, PAGES_WRITTEN, &[], &format!("cost-writer-{run}"));
++        let began = Instant::now();
++        for index in 0..PAGES_WRITTEN {
++            fill(&mapping, 96, index);
++        }
++        let took = began.elapsed();
++        println!(
++            "virtax-try: eviction cost: {others} other regions, no priority set: {:.2} us a page",
++            took.as_secs_f64() * 1e6 / PAGES_WRITTEN as f64
++        );
++        made.push((region, mapping));
++        removed(&control, made);
++        stop_putting_away(&control);
++    }
++}
 diff --git a/worker/kernel/zig/Away.zig b/worker/kernel/zig/Away.zig
-index 519e5594e..74a5def2d 100644
+index 519e5594e..e750794e9 100644
 --- a/worker/kernel/zig/Away.zig
 +++ b/worker/kernel/zig/Away.zig
 @@ -50,16 +50,29 @@ var last_evicted: u64 = 0;
@@ -575,7 +725,7 @@ index 519e5594e..74a5def2d 100644
          endBringing();
          if (at == index) result = found;
          if (found != page) kernel.page.put(page);
-@@ -549,15 +570,47 @@ fn heldOver(need: u64) bool {
+@@ -549,15 +570,49 @@ fn heldOver(need: u64) bool {
      return limit != no_limit and kernel.away.held() + need > limit;
  }
  
@@ -587,6 +737,8 @@ index 519e5594e..74a5def2d 100644
 +    return isAllPinned() and kernel.away.held() <= @atomicLoad(u64, &all_pinned_held, .acquire);
 +}
 +
++/// Called under the module's lock, as is every change of a priority or of
++/// keep: marked once it is let go, it could undo what one of them cleared.
 +fn markAllPinned() void {
 +    @atomicStore(u64, &all_pinned_held, kernel.away.held(), .release);
 +    @atomicStore(bool, &all_pinned, true, .release);
@@ -625,18 +777,15 @@ index 519e5594e..74a5def2d 100644
              .full => {
                  kernel.away.flush();
                  return false;
-@@ -567,6 +620,10 @@ fn makeRoom(need: u64) bool {
+@@ -567,6 +622,7 @@ fn makeRoom(need: u64) bool {
                  return false;
              },
              .no_room => return false,
-+            .all_pinned => {
-+                markAllPinned();
-+                return true;
-+            },
++            .all_pinned => return true,
          }
      }
      return true;
-@@ -582,6 +639,7 @@ pub const room_bound_ms = 2000;
+@@ -582,6 +638,7 @@ pub const room_bound_ms = 2000;
  pub fn roomWithin(need: u64, bound_ms: u64) bool {
      nudge();
      if (!over(need)) return true;
@@ -644,7 +793,7 @@ index 519e5594e..74a5def2d 100644
      // The away thread makes the room, its write-backs one batch ahead of the
      // next: made here, each batch would be written back and waited for in
      // turn before a page more is laid.
-@@ -592,6 +650,7 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
+@@ -592,6 +649,7 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
          if (kernel.away.dying()) return false;
          const seen = kernel.away.seen();
          if (!over(need)) return true;
@@ -652,12 +801,21 @@ index 519e5594e..74a5def2d 100644
          if (kernel.away.now() -% began >= bound_ms) return false;
          kernel.away.kick();
          if (kernel.away.wait(seen) != 0) return false;
-@@ -654,6 +713,12 @@ export fn virtax_away_work() callconv(.c) u64 {
+@@ -633,6 +691,9 @@ export fn virtax_away_work() callconv(.c) u64 {
+         const limit = keeping();
+         const low = limit -| margin(limit);
+         if (limit == no_limit or inMemory() <= low) {
++            // Keep is met: pinned pages no longer hold memory over it, so
++            // nothing is laid past it on their account.
++            @atomicStore(u64, &all_pinned_held, 0, .release);
+             drain();
+             return 0;
+         }
+@@ -654,6 +715,11 @@ export fn virtax_away_work() callconv(.c) u64 {
                  finish();
                  return 0;
              },
 +            .all_pinned => {
-+                markAllPinned();
 +                finish();
 +                kernel.away.freed();
 +                return 0;
@@ -665,7 +823,7 @@ index 519e5594e..74a5def2d 100644
              .no_room => {
                  kernel.away.foundFull();
                  finish();
-@@ -669,71 +734,146 @@ export fn virtax_away_work() callconv(.c) u64 {
+@@ -669,71 +735,168 @@ export fn virtax_away_work() callconv(.c) u64 {
  }
  
  pub fn unlisted(layer: *Layer) void {
@@ -698,15 +856,22 @@ index 519e5594e..74a5def2d 100644
      return next;
  }
  
-+fn effectivePriority(layer: *Layer) u8 {
-+    const count = sharing(layer, &shared_by);
-+    if (count == 0) return @intCast(abi.priority_bulk);
-+    if (count > most_sharing) return @intCast(abi.priority_pinned);
-+    var max_prio: u8 = 0;
-+    for (shared_by[0..count]) |region| {
-+        if (region.priority > max_prio) max_prio = region.priority;
++/// Works out every layer's priority: the highest of the regions over it, so
++/// that a layer machines share is kept as its most protected one asks. A layer
++/// under no region goes first; one under more regions than can be held while
++/// it is put away never goes. One walk of the regions for all the layers, as
++/// `sharing` makes for one: asked layer by layer, each eviction would walk
++/// them once per layer, all under the module's lock, which every caller holds.
++fn rankLayers() void {
++    var layer = Layer.all;
++    while (layer) |one| : (layer = one.next) {
++        one.priority = if (one.under > most_sharing) @intCast(abi.priority_pinned) else @intCast(abi.priority_bulk);
 +    }
-+    return max_prio;
++    var region = Region.all;
++    while (region) |one| : (region = one.next) {
++        const chain = @atomicLoad(*Chain, &one.chain, .acquire);
++        for (chain.layers[0..chain.depth]) |under| under.priority = @max(under.priority, one.priority);
++    }
 +}
 +
 +fn recordTierEviction(tier: usize) void {
@@ -729,12 +894,21 @@ index 519e5594e..74a5def2d 100644
 -    // With the file full, every page tried would scan the whole slot map
 -    // for nothing, all under the module's lock: say so at once.
 -    if (roomPages() == 0) return .no_room;
-+fn evictOneTier(tier: usize, patient: bool, want: u64, saw_pinned: *bool) Evicted {
++/// One try in one tier. Unwritten when the file took no page: the caller then
++/// stops, since a page that could not be written is no sign that every page
++/// left is pinned.
++fn evictOneTier(tier: usize, patient: bool, want: u64, saw_pinned: *bool) error{Unwritten}!Evicted {
++    // Counts the pages looked at; the laps bound the layers.
      var visits: u64 = 0;
      const limit = 2 * (kernel.away.held() + 1) + 64;
      var wrapped: u32 = 0;
+-    while (visits < limit) : (visits += 1) {
 +    var matched_tier = false;
-     while (visits < limit) : (visits += 1) {
++    // Only a lap begun at the head of the list has seen every layer: one
++    // begun at a cursor whose layer has since left the tier has not, and says
++    // nothing of the layers before it.
++    var from_head = cursors[tier] == null;
++    while (visits < limit) {
          const layer = blk: {
 -            if (cursor) |current| {
 +            if (cursors[tier]) |current| {
@@ -748,7 +922,7 @@ index 519e5594e..74a5def2d 100644
 +            };
          };
 -        var index = hand;
-+        const prio = effectivePriority(layer);
++        const prio = layer.priority;
 +        if (prio >= abi.priority_pinned) {
 +            if (tier == 0 and @atomicLoad(u32, &layer.merging, .acquire) == 0) {
 +                var probe: u64 = 0;
@@ -759,14 +933,16 @@ index 519e5594e..74a5def2d 100644
 +            }
 +            if (advanceTier(tier) == null) {
 +                wrapped += 1;
-+                if (!matched_tier or wrapped > 2) return .none;
++                if ((from_head and !matched_tier) or wrapped > 2) return .none;
++                from_head = true;
 +            }
 +            continue;
 +        }
 +        if (prio != tier) {
 +            if (advanceTier(tier) == null) {
 +                wrapped += 1;
-+                if (!matched_tier or wrapped > 2) return .none;
++                if ((from_head and !matched_tier) or wrapped > 2) return .none;
++                from_head = true;
 +            }
 +            continue;
 +        }
@@ -780,6 +956,7 @@ index 519e5594e..74a5def2d 100644
              }
              continue;
          }
++        visits += 1;
          if (layer.isTouched(index)) {
 -            hand = index + spare(layer, index);
 +            hands[tier] = index + spare(layer, index);
@@ -791,10 +968,12 @@ index 519e5594e..74a5def2d 100644
 +        const tier_want = if (tier == abi.priority_bulk) @max(want, run_pages) else @max(want, 1);
 +        const most = @min(tier_want, batch - pending_len, groupEnd(index) - index, cacheLeft());
          if (most == 0) return .full;
-         const evicted = evict(layer, index, most) catch {
+-        const evicted = evict(layer, index, most) catch {
 -            hand = index + 1;
+-            return .none;
++        const evicted = evict(layer, index, most) catch |failure| {
 +            hands[tier] = index + 1;
-             return .none;
++            return failure;
          };
 -        hand = index + @max(evicted, 1);
 +        hands[tier] = index + @max(evicted, 1);
@@ -815,9 +994,10 @@ index 519e5594e..74a5def2d 100644
 +    // With the file full, every page tried would scan the whole slot map
 +    // for nothing, all under the module's lock: say so at once.
 +    if (roomPages() == 0) return .no_room;
++    rankLayers();
 +    var saw_pinned = false;
 +    for (0..tier_count) |tier| {
-+        const result = @call(.never_inline, evictOneTier, .{ tier, patient, want, &saw_pinned });
++        const result = @call(.never_inline, evictOneTier, .{ tier, patient, want, &saw_pinned }) catch return .none;
 +        switch (result) {
 +            .one => {
 +                @atomicStore(bool, &all_pinned, false, .release);
@@ -830,14 +1010,17 @@ index 519e5594e..74a5def2d 100644
 +            .all_pinned => return .all_pinned,
 +        }
 +    }
-+    if (saw_pinned and over(want)) return .all_pinned;
++    if (saw_pinned and over(want)) {
++        markAllPinned();
++        return .all_pinned;
++    }
 +    return .none;
 +}
 +
  fn groupEnd(index: u64) u64 {
      return (index | (run_pages - 1)) + 1;
  }
-@@ -827,6 +967,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+@@ -827,6 +990,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
          for (pages[0..found], 0..) |page, offset| {
              if (kernel.store.drop(layer.store, index + offset, page)) dropped += 1;
          }
@@ -845,7 +1028,7 @@ index 519e5594e..74a5def2d 100644
          return dropped;
      }
      const target = file orelse return 0;
-@@ -853,6 +994,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
+@@ -853,6 +1017,7 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
              _ = change(first + offset, .unflushed, .abandoned);
          }
      }
@@ -853,7 +1036,7 @@ index 519e5594e..74a5def2d 100644
      return evicted;
  }
  
-@@ -901,6 +1043,8 @@ pub fn order(argument: *abi.PutAway) c_int {
+@@ -901,6 +1066,8 @@ pub fn order(argument: *abi.PutAway) c_int {
          }
      }
      @atomicStore(u64, &keep, limit, .release);
@@ -862,7 +1045,7 @@ index 519e5594e..74a5def2d 100644
      kernel.away.kick();
      argument.keeping = if (limit == no_limit) no_limit else limit * page_size;
      argument.room = roomPages() * page_size;
-@@ -941,10 +1085,48 @@ pub fn held(argument: *abi.Held) c_int {
+@@ -941,10 +1108,48 @@ pub fn held(argument: *abi.Held) c_int {
      return 0;
  }
  
@@ -914,6 +1097,28 @@ index 519e5594e..74a5def2d 100644
      // Cleared first, then let go of once no read that may have seen them is
      // on its way: a read begun after finds them gone.
      const was_reader = reader;
+diff --git a/worker/kernel/zig/Layer.zig b/worker/kernel/zig/Layer.zig
+index 458b4d324..753c59785 100644
+--- a/worker/kernel/zig/Layer.zig
++++ b/worker/kernel/zig/Layer.zig
+@@ -20,6 +20,9 @@ filling: bool,
+ /// one layer: eviction leaves its pages for them meanwhile.
+ merging: u32,
+ listed: bool,
++/// The layer's eviction priority, as Away.rankLayers last worked it out under
++/// the module's lock.
++priority: u8,
+ touched: [*]u64,
+ under: u32,
+ refs: u32,
+@@ -61,6 +64,7 @@ pub fn create(name: abi.Name, is: abi.Is, origin: Origin, pages: u64) ?*Layer {
+         .filling = false,
+         .merging = 0,
+         .listed = true,
++        .priority = abi.priority_normal,
+         .touched = touched,
+         .under = 0,
+         .refs = 1,
 diff --git a/worker/kernel/zig/Region.zig b/worker/kernel/zig/Region.zig
 index 325540716..5b9db5d49 100644
 --- a/worker/kernel/zig/Region.zig

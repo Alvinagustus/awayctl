@@ -12,6 +12,7 @@ Verifies:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -33,6 +34,7 @@ EXPECTED_ASSERTION_KEYS = (
     "stock_keep_source_config",
     "dmesg_clean",
 )
+PATCH_PATH = Path(__file__).resolve().parent.parent / "patches" / "0001-tiered-eviction-and-away-stats.patch"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -214,6 +216,8 @@ def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
     check(errors, bool(HEX64_RE.match(patched_sha)), f"invalid patched_ko_sha256: {patched_sha!r}")
     check(errors, stock_sha != patched_sha, "stock_ko_sha256 and patched_ko_sha256 must differ")
 
+    check_modules(errors, d)
+
     recomputed = compute_pair_assertions(stock, patched, dmesg_clean)
     stored = d.get("assertions") or {}
     for key in EXPECTED_ASSERTION_KEYS:
@@ -294,6 +298,8 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     check(errors, bool(HEX64_RE.match(patched_sha)), f"invalid patched_ko_sha256: {patched_sha!r}")
     check(errors, stock_sha != patched_sha, "stock_ko_sha256 and patched_ko_sha256 must differ")
 
+    check_modules(errors, d)
+
     if single_doc is not None:
         check(
             errors,
@@ -326,6 +332,8 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
         "stock_vmb_away_bytes": [],
         "patched_vmb_away_bytes": [],
         "patched_bulk_pages_per_pass": [],
+        "stock_host_in_memory_bytes": [],
+        "patched_host_in_memory_bytes": [],
     }
     passed_count = 0
 
@@ -389,6 +397,8 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
         metrics["stock_vmb_away_bytes"].append(float(stock_vmb_away))
         metrics["patched_vmb_away_bytes"].append(float(patched_vmb_away))
         metrics["patched_bulk_pages_per_pass"].append(round(ppp, 4))
+        metrics["stock_host_in_memory_bytes"].append(float(stock["host_mid"]["in_memory"]))
+        metrics["patched_host_in_memory_bytes"].append(float(patched["host_mid"]["in_memory"]))
 
         if order == "stock_first":
             sf_ratios.append(round(ratio, 4))
@@ -448,7 +458,19 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     return errors, detail
 
 
-def verify_kernel_tests_log(path: Path) -> tuple[list[str], str]:
+def check_modules(errors: list[str], d: dict) -> None:
+    """Both modules were built from one virtax commit, the patched one with the patch committed here."""
+    check(errors, re.fullmatch(r"[0-9a-f]{40}", str(d.get("virtax_commit"))) is not None, "virtax_commit is missing")
+    # Line endings as the repository stores them, whatever a checkout made of them.
+    patch = PATCH_PATH.read_bytes().replace(b"\r\n", b"\n")
+    check(
+        errors,
+        d.get("patch_sha256") == hashlib.sha256(patch).hexdigest(),
+        f"patch_sha256 is not that of {PATCH_PATH.name}: the proof is of another patch",
+    )
+
+
+def verify_kernel_tests_log(path: Path, tests: list[str]) -> tuple[list[str], str]:
     errors: list[str] = []
     if not path.is_file():
         return [f"missing file: {path}"], "MISSING"
@@ -458,20 +480,29 @@ def verify_kernel_tests_log(path: Path) -> tuple[list[str], str]:
     check(errors, m is not None, "missing 'test result: ok. N passed; M failed;' summary line")
     passed = int(m.group(1)) if m else 0
     failed = int(m.group(2)) if m else -1
-    check(errors, passed == 7, f"expected 7 passed kernel tests, got {passed}")
+    check(errors, passed == len(tests), f"expected {len(tests)} passed kernel tests, got {passed}")
     check(errors, failed == 0, f"expected 0 failed kernel tests, got {failed}")
 
-    test_starts = re.findall(r"^test\s+away::\S+\s+\.\.\.\s+", text, re.M)
+    test_starts = re.findall(r"^test\s+(away::\S+)\s+\.\.\.\s+", text, re.M)
     ok_markers = re.findall(r"(?:^test\s+away::\S+\s+\.\.\.\s+ok$|^ok$)", text, re.M)
     failed_lines = re.findall(r"\bFAILED\b", text)
-    check(errors, len(test_starts) == 7, f"expected 7 test entries in log, found {len(test_starts)}")
-    check(errors, len(ok_markers) == 7, f"expected 7 ok test outcomes in log, found {len(ok_markers)}")
+    check(errors, sorted(test_starts) == sorted(tests), f"tests in log are not those of kernel_tests.txt: {test_starts}")
+    check(errors, len(ok_markers) == len(tests), f"expected {len(tests)} ok test outcomes in log, found {len(ok_markers)}")
     check(errors, len(failed_lines) == 0, f"found FAILED markers in log: {len(failed_lines)}")
 
-    detail = f"{passed}/7 passed, {failed} failed"
+    detail = f"{passed}/{len(tests)} passed, {failed} failed"
     return errors, detail
 
 
+KASAN_LOCKDEP_OPTIONS = (
+    "KASAN",
+    "KASAN_GENERIC",
+    "KASAN_INLINE",
+    "PROVE_LOCKING",
+    "DEBUG_ATOMIC_SLEEP",
+    "DEBUG_VM",
+    "DEBUG_LIST",
+)
 KASAN_LOCKDEP_SPLAT_RE = re.compile(
     r"BUG:\s*KASAN"
     r"|WARNING:"
@@ -486,7 +517,7 @@ KASAN_LOCKDEP_SPLAT_RE = re.compile(
 )
 
 
-def verify_kasan_lockdep_log(path: Path) -> tuple[list[str], str]:
+def verify_kasan_lockdep_log(path: Path, tests: list[str]) -> tuple[list[str], str]:
     errors: list[str] = []
     if not path.is_file():
         return [f"missing file: {path}"], "MISSING"
@@ -496,30 +527,37 @@ def verify_kasan_lockdep_log(path: Path) -> tuple[list[str], str]:
     has_lockdep = re.search(r"Lock dependency validator:\s+Copyright", text) is not None
     check(errors, has_kasan, "missing KASAN initialization banner")
     check(errors, has_lockdep, "missing lockdep initialization banner")
-    check(errors, re.search(r"virtax-try: loaded:\s+virtax_host\b", text) is not None, "missing module load confirmation")
-    check(errors, re.search(r"virtax-try: unloaded\b", text) is not None, "missing module unload confirmation")
+    for option in KASAN_LOCKDEP_OPTIONS:
+        check(errors, f"awayctl-kasan: config CONFIG_{option}=y" in text, f"CONFIG_{option}=y is not in the log")
+    check(errors, re.search(r"awayctl-kasan: loaded virtax_host\b", text) is not None, "missing module load confirmation")
+    check(errors, "awayctl-kasan: unloaded" in text, "missing module unload confirmation")
+    check(errors, "awayctl-kasan: lockdep still on: 1" in text, "lockdep turned itself off during the run")
+    for kind in ("asan", "lockdep"):
+        used = re.search(rf"awayctl-kasan: module uses (\d+) {kind} symbols", text)
+        check(errors, used is not None and int(used.group(1)) > 0, f"the module was not built with {kind} instrumentation")
 
     m = re.search(r"test result:\s+ok\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;", text)
     check(errors, m is not None, "missing 'test result: ok. N passed; M failed;' summary line")
     passed = int(m.group(1)) if m else 0
     failed = int(m.group(2)) if m else -1
-    check(errors, passed == 7, f"expected 7 passed KASAN/lockdep tests, got {passed}")
+    check(errors, passed == len(tests), f"expected {len(tests)} passed KASAN/lockdep tests, got {passed}")
     check(errors, failed == 0, f"expected 0 failed KASAN/lockdep tests, got {failed}")
 
-    test_starts = re.findall(r"^test\s+away::\S+\s+\.\.\.\s+", text, re.M)
-    ok_markers = re.findall(r"(?:^test\s+away::\S+\s+\.\.\.\s+ok$|^ok$)", text, re.M)
+    test_starts = re.findall(r"^test\s+(away::\S+)\s+\.\.\.\s+", text, re.M)
+    # On the serial console a kernel line can follow an "ok" before its newline does.
+    ok_markers = re.findall(r"^(?:test\s+away::\S+\s+\.\.\.\s+)?ok(?:\[\s*\d+\.\d+\] .*)?$", text, re.M)
     failed_lines = re.findall(r"\bFAILED\b", text)
-    check(errors, len(test_starts) == 7, f"expected 7 test entries in log, found {len(test_starts)}")
-    check(errors, len(ok_markers) == 7, f"expected 7 ok test outcomes in log, found {len(ok_markers)}")
+    check(errors, sorted(test_starts) == sorted(tests), f"tests in log are not those of kernel_tests.txt: {test_starts}")
+    check(errors, len(ok_markers) == len(tests), f"expected {len(tests)} ok test outcomes in log, found {len(ok_markers)}")
     check(errors, len(failed_lines) == 0, f"found FAILED markers in log: {len(failed_lines)}")
 
     splats = KASAN_LOCKDEP_SPLAT_RE.findall(text)
     check(errors, len(splats) == 0, f"found {len(splats)} KASAN/lockdep/BUG/Oops splat markers: {splats[:5]}")
-    check(errors, "virtax-try: dmesg error scan clean" in text, "missing 'virtax-try: dmesg error scan clean' marker")
+    check(errors, "awayctl-kasan: kernel error lines: 0" in text, "missing 'kernel error lines: 0' marker")
 
-    ver_m = re.search(r"virtax-try: running\s+(\S+)", text)
+    ver_m = re.search(r"awayctl-kasan: running\s+(\S+)", text)
     kver = ver_m.group(1) if ver_m else "unknown"
-    detail = f"{kver}, KASAN={'ok' if has_kasan else 'MISSING'}, lockdep={'ok' if has_lockdep else 'MISSING'}, {passed}/7 passed, {len(splats)} splats"
+    detail = f"{kver}, KASAN={'ok' if has_kasan else 'MISSING'}, lockdep={'ok' if has_lockdep else 'MISSING'}, {passed}/{len(tests)} passed, {len(splats)} splats"
     return errors, detail
 
 
@@ -554,6 +592,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     rdir: Path = args.results_dir
+    tests = (repo_root / "bench" / "kernel_tests.txt").read_text(encoding="utf-8").split()
 
     rows: list[tuple[str, str, str]] = []
     all_errors: dict[str, list[str]] = {}
@@ -573,12 +612,12 @@ def main() -> int:
     if e3:
         all_errors["proof_ab_paired.json"] = e3
 
-    e4, d4 = verify_kernel_tests_log(rdir / "kernel_tests.log")
+    e4, d4 = verify_kernel_tests_log(rdir / "kernel_tests.log", tests)
     rows.append(("kernel_tests.log", "PASS" if not e4 else "FAIL", d4))
     if e4:
         all_errors["kernel_tests.log"] = e4
 
-    e5, d5 = verify_kasan_lockdep_log(rdir / "kasan_lockdep.log")
+    e5, d5 = verify_kasan_lockdep_log(rdir / "kasan_lockdep.log", tests)
     rows.append(("kasan_lockdep.log", "PASS" if not e5 else "FAIL", d5))
     if e5:
         all_errors["kasan_lockdep.log"] = e5
