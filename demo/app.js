@@ -42,13 +42,14 @@ function player(button, last, read, show, delay) {
   return stop;
 }
 
-function summary({pairs, summary: s, virtax_target}, debug) {
+function summary({pairs, summary: s, virtax_target, keep_bytes}, debug) {
   $('intro').textContent = `A live /dev/virtax-control ABI v${pairs[0].patched.abi_version} control plane with an additive virtax_host.ko eviction-tier patch for Virtax ${virtax_target}.`;
   const zero = pairs.filter(p => p.patched.vm_a.away_bytes_peak_pressure === 0).length;
   const metrics = [
     ['Median p99 speedup', `${number(s.p99_speedup_ratio.median)}x`, `${number(s.stock_vma_p99_us.median, 2)} µs → ${number(s.patched_vma_p99_us.median, 2)} µs`],
     ['VM-A evicted', mib(s.patched_vma_away_bytes.median), `In ${zero}/${pairs.length} patched pairs. Stock median: ${mib(s.stock_vma_away_bytes.median, 1)}.`],
     ['VM-B bulk eviction', mib(s.patched_vmb_away_bytes.median, 1), `${number(s.patched_bulk_pages_per_pass.median, 2)} pages/pass · median`],
+    ['Host RAM with the pin', mib(s.patched_host_in_memory_bytes.median, 1), `Held under a keep of ${mib(keep_bytes, 0)}. Stock median: ${mib(s.stock_host_in_memory_bytes.median, 1)}.`],
     ['KASAN + lockdep', debug.result, `${debug.splats} splats · ${debug.version}`]
   ];
   $('summary').innerHTML = metrics.map(([name, value, note]) =>
@@ -185,11 +186,12 @@ function logs(debug, live) {
     const [, passed] = text.match(/test result: ok\. (\d+) passed; 0 failed/);
     return `${passed}/${total} pass`;
   }
-  const markers = /KernelAddressSanitizer initialized|Lock dependency validator|\d+ passed; \d+ failed|dmesg error scan clean/;
+  const clean = 'awayctl-kasan: kernel error lines: 0';
+  const markers = /KernelAddressSanitizer initialized|Lock dependency validator|\d+ passed; \d+ failed|^awayctl-kasan: /;
   const faults = /\bBUG:|WARNING:|possible circular locking dependency|inconsistent lock state|sleeping function called from invalid context|Oops:|Kernel panic|Call Trace:/gi;
   const splats = (debug.match(faults) || []).length;
   const version = debug.match(/Linux version (\S+)/)[1];
-  if (!['KernelAddressSanitizer initialized', 'Lock dependency validator', 'dmesg error scan clean'].every(m => debug.includes(m))) {
+  if (!['KernelAddressSanitizer initialized', 'Lock dependency validator', clean].every(m => debug.includes(m))) {
     throw new Error('Missing debug kernel markers');
   }
   $('checks').textContent = `Linux ${version} · KASAN + lockdep: ${result(debug)}, ${splats} splats. Live integration tests: ${result(live)}.`;

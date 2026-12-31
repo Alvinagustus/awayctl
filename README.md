@@ -2,7 +2,7 @@
 
 **Tune Virtax's memory ceiling in microseconds, and isolate latency-critical microVMs from noisy-neighbor eviction.**
 
-A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and restarting `virtax-worker`, which drains the host, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch (rebased on Virtax **`v0.1.25`**, verified under live **KASAN + lockdep** in QEMU+KVM) and `awayctl` enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry. Across **6 order-swapped paired A/B trials** (`3 stock-first`, `3 patched-first`), pinning a latency-critical VM cuts median p99 latency under noisy-neighbor pressure from **4,027.76 us** down to **1.48 us** (median **2,755x** speedup, worst-case **1,746x**, **0 B** evicted in 6/6 pairs) while the bulk noisy neighbor streams a median **1,416.9 MiB** through batched SSD eviction (**30.59 pages/pass**).
+A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and running `virtax-install up` again, which drains and restarts the worker, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch (rebased on Virtax **`v0.1.25`**, verified under live **KASAN + lockdep** in QEMU+KVM) and `awayctl` enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry. Across **6 order-swapped paired A/B trials** (`3 stock-first`, `3 patched-first`), pinning a latency-critical VM cuts median p99 latency under noisy-neighbor pressure from **4,691.24 us** down to **0.76 us** (median **6,239x**, lowest pair **2,090x**, **0 B** evicted in 6/6 pairs) while the bulk noisy neighbor has a median **1,406.0 MiB** put away in batches (**30.47 pages/pass**). The price is RAM: the pinned VM stays in memory, so the host holds a median **670.4 MiB** against **249.4 MiB** on stock, under the same 256 MiB `keep`.
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
@@ -12,7 +12,7 @@ A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM 
 
 **Interactive replay:** [Explore the recorded kernel results](https://alvinagustus.github.io/awayctl/)
 
-> **Note:** The demo video was recorded prior to the `BULK` batching fix (`607d656`) and the `v0.1.25` rebase + 6-pair order-swapped trials + KASAN/lockdep verification. The tables below, [results/proof_ab_paired.json](results/proof_ab_paired.json), [results/proof_ab_kernel.json](results/proof_ab_kernel.json), [results/kernel_tests.log](results/kernel_tests.log), and [results/kasan_lockdep.log](results/kasan_lockdep.log) reflect the current `HEAD` run and can be verified offline with `python3 bench/verify_proof.py`.
+> **Note:** The demo video was recorded prior to the `BULK` batching fix (`607d656`) and the `v0.1.25` rebase + 6-pair order-swapped trials + KASAN/lockdep verification. The tables below, [results/proof_ab_paired.json](results/proof_ab_paired.json), [results/proof_ab_kernel.json](results/proof_ab_kernel.json), [results/kernel_tests.log](results/kernel_tests.log), and [results/kasan_lockdep.log](results/kasan_lockdep.log) were recorded after both with the patch in this repository, and can be verified offline with `python3 bench/verify_proof.py`.
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
 
@@ -27,18 +27,18 @@ Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standal
 
 The patch preserves `VIRTAX_ABI = 2`, so stock `virtax-worker` and `virtax-storage` binaries run with zero recompilation. It adds two ioctls (`REGION_PRIORITY = 17` and `AWAY_STATS = 18`) and four safety invariants inside `Away.zig`:
 
-1. **CoW-safe max-priority inheritance**: `effectivePriority(layer)` computes the maximum priority across all regions sharing a frozen layer under the existing `kernel.lock`. Unattached layers (`count == 0`) default to `bulk`; widely shared layers (`count > most_sharing`) are treated as non-evictable `pinned`.
-2. **Tiered clock sweep with 1-wrap short-circuit**: Eviction sweeps `bulk -> normal -> high` and skips `pinned`, breaking out after a single wrap when a tier is empty so hot pinned memory never stalls reclaim.
-3. **`.all_pinned` soft-ceiling anti-deadlock**: When pinned memory exceeds `keep`, `makeRoom()`, `virtax_away_work()`, and `roomWithin()` return/handle `.all_pinned` cleanly instead of deadlocking or hitting 2000 ms stalls.
+1. **CoW-safe max-priority inheritance**: a frozen layer takes the highest priority of the regions that share it. `rankLayers()` works that out for every layer in one walk of the regions, under the existing `kernel.lock`. A layer under no region counts as `bulk`; one under more than 256 regions counts as `pinned`.
+2. **Tiered clock sweep**: Eviction sweeps `bulk -> normal -> high` and skips `pinned`. Each tier keeps its own position, and a tier is called empty only after a lap that began at the head of the layer list, so a priority change never hides pages from the sweep.
+3. **Soft ceiling when only pinned pages are left**: `keep` cannot be met by evicting what is pinned, so new pages are let in over it instead of deadlocking or waiting out the 2000 ms bound. Eviction of the other tiers then runs in batches, with at most `min(keep / 4, 64 MiB)` of slack. A page that could not be written to the file does not count as pinned: `keep` holds and writers wait, as on the stock module.
 4. **Lock-free monotonic atomic telemetry**: Fault, eviction, bring-in, and per-tier pass counters (`pages_evicted`, `pages_brought_in`, `bring_faults`, `evict_skips_pinned`, `evict_passes_bulk`, `evict_passes_normal`, `evict_passes_high`) are updated with lock-free monotonic atomics and exposed via `AWAY_STATS(18)`.
 
 ## Core capabilities
 
-- **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`95 us`, `572 us`, and `3720 us` in [results/proof.json](results/proof.json)). Rejects `keep < 4096 B` (which `virtax_host.ko` truncates to 0 pages) unless `--allow-zero` is passed, parses `K`/`M`/`G`/`T` as binary IEC units matching Virtax (`4G` = 4 GiB), and accepts both integer bytes and size strings (`"512MiB"`, `"4GiB"`) in `worker.toml`.
+- **Zero-drain live `keep` (`keep`)**: Hits `Away.zig`'s same-path fast path (`@atomicStore` + `kernel.away.kick()`), updating the ceiling even while gigabytes are actively swapped out (`95 us`, `572 us`, and `3720 us` in [results/proof.json](results/proof.json)). Rejects `keep` below 8 KiB (a machine can need two pages in memory at once, so running machines may stall under less) unless `--allow-zero` is passed, parses `K`/`M`/`G`/`T` as binary IEC units matching Virtax (`4G` = 4 GiB), and accepts both integer bytes and size strings (`"512MiB"`, `"4GiB"`) in `worker.toml`.
 - **Per-region eviction tiers (`pin`, `priority`)**: Sets or queries `bulk`, `normal`, `high`, `pinned`, or `query` on either a kernel region name (`region-1`) or a Virtax machine ID (`mch_*`, auto-resolved via `held.json`). `awayctl pin <mch_* | region-*>` is a shorthand alias for `awayctl priority <target> pinned`.
 - **Per-VM and shared snapshot accounting (`top`, `layers`)**: `vx node get` only reports host-wide totals. `awayctl` joins `REGIONS(16)` and `HOLDS(8)` with `/var/lib/virtax/worker/held.json` (`own` + `under[]`) to separate private per-VM bytes from shared frozen `Point` layers, reconciling to **0 B** delta against `HELD(12)`. On patched kernels, `top` adds a `PRIO` column showing each region's active eviction tier.
-- **Pre-upgrade drain gate (`audit --drain-check`)**: Matches `virtax-install up`'s module-swap gate (`put_away == 0`, `regions == 0`, `layers == 0`). Lists every active region, swapped page holder, orphan region, and deep layer chain, exiting `2` when blocked and `0` when clean. On patched kernels, `audit` also emits a `pinned_exceeds_keep` soft-ceiling warning when pinned memory exceeds the live `keep` target.
-- **Bounded auto-tuning (`watch`)**: Seeds its starting ceiling from live kernel `keep` (`AWAY_STATS(18)`) when available or falls back to `worker.toml` / `--initial-keep`. Reads `/proc/pressure/memory` (PSI), `HELD(12)` swap room, and (on patched kernels) live `pages_brought_in` deltas for `--thrash-high <pages/s>` upward relaxation. Steps `keep` inside `--min-keep`/`--max-keep` bounds with deadband and cooldown timers, and optionally restores the prior ceiling on exit (`--restore-on-exit`).
+- **Pre-upgrade drain gate (`audit --drain-check`)**: Matches `virtax-install up`'s module-swap gate (`put_away == 0`, `regions == 0`, `layers == 0`). Lists every active region, swapped page holder, orphan region, and deep layer chain, exiting `2` when blocked and `0` when clean. On patched kernels, `audit` also emits a `pinned_exceeds_keep` warning when the host holds more than the live `keep` while at least one region is pinned.
+- **Bounded auto-tuning (`watch`)**: Seeds its starting ceiling from live kernel `keep` (`AWAY_STATS(18)`) when available or falls back to `worker.toml` / `--initial-keep`. Reads `/proc/pressure/memory` (PSI), `HELD(12)` swap room, and (on patched kernels) live `pages_brought_in` deltas for `--thrash-high <pages/s>` upward relaxation. Steps `keep` inside `--min-keep`/`--max-keep` bounds with deadband and cooldown timers, and with `--restore-on-exit` puts back the ceiling it found, an unlimited one included, whether it ends by signal, by an error, or because the reader of its output went away.
 
 ## Guardrails
 
@@ -89,7 +89,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 ```text
 .
 ├── Cargo.toml
-├── .github/workflows/ci.yml              # check, patch-verify (v0.1.25 + verify_proof.py), kernel-live (ubuntu-26.04 insmod + 7 tests)
+├── .github/workflows/ci.yml              # check, patch-verify (v0.1.25 + verify_proof.py), kernel-live (ubuntu-26.04 insmod + kernel tests)
 ├── crates/
 │   ├── awayctl-sys/                      # ABI 2 ioctl client, layout assertions, MockControl
 │   └── awayctl/                          # CLI, held.json CoW attribution, priority/pin, drain audit, watch loop
@@ -98,13 +98,19 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 │   └── 0001-tiered-eviction-and-away-stats.patch
 ├── bench/
 │   ├── prove.sh                          # Automated 3-proof live harness (stock ABI v2)
+│   ├── build_modules.sh                  # Builds the stock and the patched module from one virtax release, with a manifest
+│   ├── build_debug_kernel.sh             # Builds the KASAN + lockdep kernel
+│   ├── kasan_lockdep.sh                  # Boots the patched module in it under QEMU+KVM and runs the kernel tests
+│   ├── kernel_tests.sh, kernel_tests.txt # Runs the listed kernel tests on the loaded module (CI uses it too)
 │   ├── prove_noisy_neighbor.sh           # Single-pair A/B noisy-neighbor harness (supports ORDER=stock_first|patched_first)
 │   ├── prove_ab_paired.sh                # 6-pair order-swapped A/B harness (3 stock-first + 3 patched-first)
 │   └── verify_proof.py                   # Zero-dependency Python 3 offline verifier for all 5 proof artifacts
 ├── docs/assets/                          # Rendered human-mode CLI captures from the live demo session
 ├── results/
-    ├── kasan_lockdep.log                 # Raw QEMU+KVM serial log (Linux 6.18.0-boxd-debug, KASAN+lockdep, 7/7 pass, 0 splats)
-    ├── kernel_tests.log                  # Raw output of 7 live kernel integration tests on v0.1.25
+    ├── kasan_lockdep.log                 # Raw QEMU+KVM serial log (Linux 6.18.0-boxd-debug, KASAN+lockdep, 9/9 pass, 0 splats)
+    ├── kernel_tests.log                  # Raw output of 9 live kernel integration tests on v0.1.25
+    ├── virtax_suite.log                 # Virtax's own 123 memory tests, stock and patched, test by test
+    ├── eviction_cost.log                # What an eviction costs with 0, 64 and 256 other regions, stock and patched
     ├── proof.json                        # Raw JSON output from bench/prove.sh
     ├── proof_ab_kernel.json              # Reference single-pair A/B JSON (v0.1.25)
     └── proof_ab_paired.json              # Full 6-pair order-swapped A/B dataset & aggregate summary (v0.1.25)
@@ -163,7 +169,7 @@ sudo awayctl watch \
 
 ### Build & load the additive `virtax_host.ko` patch (optional)
 
-Follow [patches/README.md](patches/README.md) to apply `patches/0001-tiered-eviction-and-away-stats.patch` onto `boxd-sh/virtax` tag `v0.1.25`, run the 24 module lib tests and 7 live kernel integration tests, swap the module safely after `awayctl audit --drain-check`, and roll back cleanly at any time.
+Follow [patches/README.md](patches/README.md) to apply `patches/0001-tiered-eviction-and-away-stats.patch` onto `boxd-sh/virtax` tag `v0.1.25`, run the 24 module lib tests and 9 live kernel integration tests, swap the module safely after `awayctl audit --drain-check`, and roll back cleanly at any time.
 
 ### Run tests, offline verification & CI
 
@@ -174,12 +180,13 @@ python3 bench/verify_proof.py
 
 Test coverage across the workspace and kernel patch:
 
-- **69 Rust workspace tests** (`46` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and sub-page `< 4 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, and `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`.
+- **72 Rust workspace tests** (`49` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and `< 8 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`, and `--restore-on-exit` with an unlimited ceiling and a closed output pipe.
 - **24 kernel module lib tests** (`worker/kernel` `cargo test --lib`) verifying ELF ioctl signatures, externs, stack frames, and struct sizes.
-- **7 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`, raw log in [results/kernel_tests.log](results/kernel_tests.log)) run as root against the loaded patched `v0.1.25` module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, `region_priority_invalid_args_rejected`, and `bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling` (`56.94 pages/pass`).
-- **KASAN + lockdep KVM verification** ([results/kasan_lockdep.log](results/kasan_lockdep.log)): Built Linux `6.18.0-boxd-debug` with `CONFIG_KASAN`, `CONFIG_KASAN_GENERIC`, `CONFIG_KASAN_INLINE`, `CONFIG_PROVE_LOCKING`, `CONFIG_DEBUG_ATOMIC_SLEEP`, `CONFIG_DEBUG_VM`, and `CONFIG_DEBUG_LIST`; linked patched `virtax_host.ko` (`14` `__asan_*` + `5` lockdep symbols verified via `nm -u`); booted in QEMU+KVM and ran all **7/7** custom `away::` integration tests + clean `rmmod` with **0 KASAN reports, 0 lockdep splats, and 0 BUG/Oops/WARNING** entries.
+- **9 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`, raw log in [results/kernel_tests.log](results/kernel_tests.log)) run as root against the loaded patched `v0.1.25` module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, `region_priority_invalid_args_rejected`, `bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling` (`56.94 pages/pass`), `a_lower_keep_is_enforced_after_priorities_change`, and `keep_holds_with_a_pinned_region_when_the_file_takes_no_more_pages`.
+- **Virtax's own memory suite** ([results/virtax_suite.log](results/virtax_suite.log)): all **123** of upstream's kernel tests in `worker/kernel/tests/memory` pass on the unpatched `v0.1.25` module and on the patched one, listed test by test.
+- **KASAN + lockdep KVM verification** ([results/kasan_lockdep.log](results/kasan_lockdep.log)): [bench/build_debug_kernel.sh](bench/build_debug_kernel.sh) builds Linux `6.18.0-boxd-debug` and [bench/kasan_lockdep.sh](bench/kasan_lockdep.sh) boots it in QEMU+KVM and runs the **9** kernel tests and `rmmod`, with **0** KASAN reports, lockdep splats or `BUG`/`WARNING` lines. The log shows the kernel's own config (`CONFIG_KASAN`, `CONFIG_PROVE_LOCKING` and the rest) and that the module was built with both. This build alone has a larger stack-frame limit, because KASAN's redzones take upstream functions over the usual 1024 bytes too.
 - **Offline evidence verifier** (`python3 bench/verify_proof.py`): Zero-dependency Python 3 script that recomputes all paired medians/ratios, checks order balance (`3 stock_first`, `3 patched_first`), asserts `0 B` VM-A eviction and `>= 8.0 pages/pass` bulk batching across all 6 pairs, and verifies `results/proof.json`, `results/proof_ab_kernel.json`, `results/proof_ab_paired.json`, `results/kernel_tests.log`, and `results/kasan_lockdep.log`.
-- **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`), `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.25`, runs `git apply --check` + `git apply` + `git diff --check`, and runs `python3 bench/verify_proof.py`), and `kernel-live` (on `ubuntu-26.04`: builds patched `v0.1.25` `virtax_host.ko` with `zig 0.17.1`, runs the 24 module ELF tests, loads the module via `sudo insmod`, executes all 7 live kernel integration tests plus live `awayctl status`/`audit --drain-check`, and verifies `dmesg` is clean).
+- **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`), `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.25`, runs `git apply --check` + `git apply` + `git diff --check`, and runs `python3 bench/verify_proof.py`), and `kernel-live` (on `ubuntu-26.04`: builds patched `v0.1.25` `virtax_host.ko` with `zig 0.17.1`, runs the 24 module ELF tests, loads the module via `sudo insmod`, executes all 9 live kernel integration tests plus live `awayctl status`/`audit --drain-check`, and fails on any `BUG:`, `WARNING:` or oops in `dmesg`).
 
 ## Commands
 
@@ -191,7 +198,7 @@ Every subcommand supports `--json`. Live runs require `sudo` because `/dev/virta
 | `top` | Stock + Patched | Per-VM and per-region RAM (`held`), SSD (`away`), unique bytes, shared CoW bytes, proportional share reconciled against `HELD(12)`, and `PRIO` column when patched. |
 | `layers` | Stock + Patched | Deduplicated `HOLDS(8)` physical runs per layer, cross-region `refcount`, and `shared` vs `unique` classification. |
 | `audit` | Stock + Patched | Checks active live regions, active swap holders, global `put_away > 0`, orphan regions/layers, deep layer chains, and (when patched) `pinned_exceeds_keep`. With `--drain-check`, exits `2` on blockers and `0` only when `put_away == 0 && regions == 0 && layers == 0`. |
-| `keep <size>` | Stock + Patched | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Refuses `< 4 KiB` unless `--allow-zero` is passed; use `--disable` to pass an empty path + `NO_LIMIT` (`u64::MAX`). |
+| `keep <size>` | Stock + Patched | Atomically updates live `keep` via same-path `PUT_AWAY(11)` and prints the matching `cluster.toml` snippet. Refuses `< 8 KiB` unless `--allow-zero` is passed; use `--disable` to pass an empty path + `NO_LIMIT` (`u64::MAX`). |
 | `priority <target> <tier>` | Patched | Sets or queries a region's eviction tier (`bulk`, `normal`, `high`, `pinned`, or `query`). Accepts either `region-*` or `mch_*` (auto-resolved via `held.json`). |
 | `pin <target>` | Patched | Shorthand alias for `awayctl priority <target> pinned`. |
 | `watch` | Stock + Patched | Closed-loop PSI + swap-room hysteresis controller (`--min-keep`, `--max-keep`, `--initial-keep`, `--step`, `--psi-metric full\|some`, `--psi-high`, `--psi-low`, `--thrash-high`, `--min-room`, `--cooldown`, `--restore-on-exit`, `--dry-run`, `--log-file`). |
@@ -208,18 +215,23 @@ Measured live on Virtax `v0.1.25` (`6.18.0-boxd6`) by [bench/prove_ab_paired.sh]
 
 | Metric (6-pair aggregate, `v0.1.25`) | Stock `virtax_host.ko` (median / min - max) | Patched `virtax_host.ko` (`VM-A=pinned`, `VM-B=bulk`) |
 | :--- | :--- | :--- |
-| **VM-A peak evicted (`away`)** | `607.4 MiB` (`606.9 - 607.8 MiB`) | **`0 B` in 6/6 pairs** |
-| **VM-A p99 latency under pressure** | `4,027.76 us` (`2,218.03 - 5,654.70 us`) | **`1.48 us` (`0.65 - 2.43 us`)** |
-| **p99 latency speedup (within-pair)** | Baseline | **Median `2,755x`** (`1,746x - 6,106x`; `stock_first`: `3,124x`, `patched_first`: `1,759x`) |
-| **VM-B peak evicted (`away`)** | `862.5 MiB` (`840.9 - 924.1 MiB`) | **`1,416.9 MiB` (`1,384.6 - 1,434.3 MiB`)** |
-| **Bulk eviction batching (`pages / pass`)** | N/A | **`30.59 pages/pass`** (`29.47 - 31.25 pages/pass`) |
+| **VM-A peak evicted (`away`)** | `607.4 MiB` (`605.6 - 607.6 MiB`) | **`0 B` in 6/6 pairs** |
+| **VM-A p99 latency under pressure** | `4,691.24 us` (`4,542.93 - 22,468.26 us`) | **`0.76 us` (`0.60 - 2.24 us`)** |
+| **p99 latency speedup (within-pair)** | Baseline | **Median `6,239x`** (`2,090x - 37,447x`; `stock_first`: `5,596x`, `patched_first`: `6,883x`) |
+| **VM-B peak evicted (`away`)** | `863.7 MiB` (`847.2 - 985.3 MiB`) | **`1,406.0 MiB` (`1,281.2 - 1,426.5 MiB`)** |
+| **Host memory held (`keep` is 256 MiB)** | `249.4 MiB` (`243.9 - 252.4 MiB`) | `670.4 MiB` (`659.2 - 676.1 MiB`): the cost of the pin |
+| **Bulk eviction batching (`pages / pass`)** | N/A | **`30.47 pages/pass`** (`30.11 - 30.75 pages/pass`) |
 | **`dmesg_clean` / assertions** | `true` (6/6) | **`true` / `all_pairs_passed: true` (6/6, 60/60 assertions)** |
+
+Both modules are built by [bench/build_modules.sh](bench/build_modules.sh) from the same `v0.1.25` commit. The first pair's stock run was several times slower than the other five (p99 `22,468 us` against `4,543 - 6,688 us`); it is kept, and is why the range is wide. An earlier version of these results labelled the baseline `v0.1.25` although the module loaded was the installed `0.1.21`; the harness now refuses a module that its build manifest does not name.
 
 All 6/6 pairs passed every assertion (`results/proof_ab_paired.json`, plus Pair 1 saved as `results/proof_ab_kernel.json`). Verify all artifacts offline or reproduce live:
 
 ```bash
 python3 bench/verify_proof.py
-bash bench/prove_ab_paired.sh
+
+bash bench/build_modules.sh /var/tmp/awayctl-modules
+MODULES_DIR=/var/tmp/awayctl-modules bash bench/prove_ab_paired.sh
 ```
 
 ### Stock ABI v2 proofs (`results/proof.json`)
@@ -257,7 +269,15 @@ bash bench/prove.sh
 ## Known limits
 
 - **Missing kernel `keep` getter & single-writer `watch` state (stock ABI v2 only)**: Unmodified `virtax_host.ko` has no getter ioctl for the active `keep` ceiling, so on stock kernels `status` reports `keep_source: config` from `/etc/virtax/worker.toml`, and `watch` tracks its own `keep` state in memory (do not run manual `awayctl keep` updates concurrently with `watch`). **Resolved on patched `virtax_host.ko`**, where `AWAY_STATS(18)` exposes live kernel `keep_bytes` (`keep_source: kernel`).
-- **Live `keep` and priority tiers are ephemeral**: `awayctl keep`, `pin`, and `priority` update kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `cluster.toml` snippet when you want to persist the ceiling.
+- **Live `keep` and priority tiers are ephemeral**: `awayctl keep`, `pin`, and `priority` update kernel memory only; a `virtax-worker` restart reloads `/etc/virtax/worker.toml`. `keep` prints the matching `put_away` line for `cluster.toml` when you want to persist the ceiling.
+- **Pinning costs host RAM**: Virtax [documents](https://docs.virtax.dev/internals/placement-and-memory#put-memory-away) `keep` as what machines may hold before pages are put away, and sizes a host as `keep` plus at least 2 GiB for its own programs. Pinned pages are the exception this patch adds: they stay in memory whatever `keep` says, so the host can hold more (measured in the A/B table above). Keep the sum of the pinned machines' memory well under `keep`, or the 2 GiB is what it eats into.
+- **The cluster does not see a live change**: Placement counts the configured `keep` and put-away file, not what `awayctl keep` or `pin` set on one host. Pinned memory cannot use the file, so a worker full of pinned machines has less room than placement assumes.
+- **`virtax-install up` replaces the patched module**: it compares the loaded module's source with the release's and, on a drained worker, swaps in its own.
+- **`pin` is not a Virtax pin**: a [Virtax pin](https://docs.virtax.dev/concepts/pins) keeps a disk or a point on workers' disks (`vx disk pin`). `awayctl pin` keeps a running machine's memory in RAM.
+- **Eviction costs more with many machines**: each eviction ranks every layer. With 256 other regions and no priority set it took 19.9 and 21.4 us a page against 17.3 and 18.6 us on stock ([results/eviction_cost.log](results/eviction_cost.log)); with none or 64, the two overlap.
+- **A full or failing put-away file**: `keep` holds and a machine that must bring a page back or needs a new one waits until there is room, as on the stock module. That includes a pinned machine touching memory it has not used yet; the pages it already has stay in RAM.
+- **The patch is for `v0.1.25` and lacks later upstream fixes**: `v0.1.27` fixes two bugs that can hand one machine's memory to another, one when a write to the put-away file fails ([#3025](https://github.com/boxd-sh/virtax/issues/3025)) and one when region names are reused after a restart ([#2966](https://github.com/boxd-sh/virtax/issues/2966)). Neither fix is in this module, so treat it as a prototype for evaluation, not for machines of different tenants.
+- **The ABI number is unchanged**: `/sys/module/virtax_host/parameters/abi` stays `2` so the stock worker keeps running, although upstream asks that whoever adds an ioctl raises it. `awayctl` detects the additions through `AWAY_STATS(18)` instead. Upstream may give numbers 17 and 18 another meaning later.
 - **Root required**: `/dev/virtax-control` is owned by `root:root` (`0600`).
 - **Writeback lock contention**: Under heavy concurrent page faults or active writeback to SSD, `PUT_AWAY(11)` can wait briefly on the module lock (`572-3720 us` during active writeback in Proof 1) compared to `7-95 us` uncontended in [results/proof.json](results/proof.json).
 - **Room-floor guard under near-zero swap room**: Critical low-room guards (`room < min_room / 2`) are verified by offline unit tests rather than intentionally exhausting the host's 4 GiB swap file.
