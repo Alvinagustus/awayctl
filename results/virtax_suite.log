@@ -2,6 +2,12 @@ Virtax's own memory suite (worker/kernel/tests/memory, v0.1.25), every test, on 
 built from the same release with the suite's test hooks (VIRTAX_MODULE_TEST_HOOKS=1).
 host: 6.18.0-boxd6
 
+Three "ok" lines below are not a check by themselves. These return at once when run on their own:
+  away::handed_memory_is_filled_until_killed and handing::handed_memory_is_written are helpers,
+  which another test in the list starts in a second process.
+  reading::a_running_machines_memory_is_read_through_the_module_and_through_a_mapping needs a
+  running machine (VIRTAX_TRY_BENCH_MEMORY), which it was not given: NOT EXERCISED on either module.
+
 == stock: module sha256 bb6dc71bd8a282e7c49450dd55fb8dbc672a362df343c48efa17045c7ddc45dd
 away::*: test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 321.05s
 all other tests: test result: ok. 86 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 501.98s
