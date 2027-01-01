@@ -2,7 +2,12 @@
 
 **Tune Virtax's memory ceiling in microseconds, and isolate latency-critical microVMs from noisy-neighbor eviction.**
 
-A Virtax worker with `put_away` pages cold microVM memory to local SSD once RAM crosses `keep`. Normally, changing `keep` means editing `cluster.toml` and running `virtax-install up` again, which drains and restarts the worker, and every microVM competes in the same blind eviction sweep. With `awayctl`, `awayctl keep 256MiB` passes the active backing-file path straight to `/dev/virtax-control` to update `keep` and kick eviction in **95 us** (median **572 us** across all three Proof 1 calls) while every microVM stays on the same VMM PID. Load our additive ABI v2-compatible `virtax_host.ko` patch (rebased on Virtax **`v0.1.25`**, verified under live **KASAN + lockdep** in QEMU+KVM) and `awayctl` enforces per-region eviction tiers (`bulk`, `normal`, `high`, `pinned`) with live kernel thrash telemetry. Across **6 order-swapped paired A/B trials** (`3 stock-first`, `3 patched-first`), pinning a latency-critical VM cuts median p99 latency under noisy-neighbor pressure from **4,691.24 us** down to **0.76 us** (median **6,239x**, lowest pair **2,090x**, **0 B** evicted in 6/6 pairs) while the bulk noisy neighbor has a median **1,406.0 MiB** put away in batches (**30.47 pages/pass**). The price is RAM: the pinned VM stays in memory, so the host holds a median **670.4 MiB** against **249.4 MiB** on stock, under the same 256 MiB `keep`.
+When a Virtax worker runs low on memory it moves cold pages of its microVMs to SSD, whichever VM they belong to. A noisy VM can push out the memory of the one you care about. `awayctl` lets you choose:
+
+- **Pin a VM**: `awayctl pin <vm>` keeps its memory in RAM while the noisy ones give way. This needs the [kernel patch](patches/README.md) for Virtax `v0.1.25`.
+- **Change the RAM limit live**: `awayctl keep 768MiB` sets Virtax's `keep` on a running host (95 us to 3.7 ms in the recorded runs), with no drain and no restart. This works on the unmodified module.
+
+With **the same RAM for both** (`keep = 768 MiB`, six order-swapped pairs), stock Virtax moved a median **606 MiB** of the important VM to SSD and its p99 memory latency rose to **4,605 us**. Pinned, **0 B** left RAM in 6 of 6 pairs and p99 was **2.13 us** (median **2,303x** lower, lowest pair 1,045x). The patch passes its 9 kernel tests under KASAN and lockdep. [All results](#live-proof).
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
@@ -114,7 +119,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
 │   ├── kernel_tests.sh, kernel_tests.txt # Runs the listed kernel tests on the loaded module (CI uses it too)
 │   ├── prove_noisy_neighbor.sh           # Single-pair A/B noisy-neighbor harness (supports ORDER=stock_first|patched_first)
 │   ├── prove_ab_paired.sh                # 6-pair order-swapped A/B harness (3 stock-first + 3 patched-first)
-│   └── verify_proof.py                   # Zero-dependency Python 3 offline verifier for all 5 proof artifacts
+│   └── verify_proof.py                   # Zero-dependency Python 3 offline verifier for all 6 proof artifacts
 ├── docs/assets/                          # Rendered human-mode CLI captures from the live demo session
 ├── results/
     ├── kasan_lockdep.log                 # Raw QEMU+KVM serial log (Linux 6.18.0-boxd-debug, KASAN+lockdep, 9/9 pass, 0 splats)
@@ -122,6 +127,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
     ├── virtax_suite.log                 # Virtax's own memory suite, stock and patched, test by test
     ├── eviction_cost.log                # What an eviction costs with 0, 64 and 256 other regions, stock and patched
     ├── proof.json                        # Raw JSON output from bench/prove.sh
+    ├── proof_ab_equal_ram.json          # The 6-pair A/B again with keep = 768 MiB, where both hosts hold the same RAM
     ├── proof_ab_kernel.json              # Reference single-pair A/B JSON (v0.1.25)
     └── proof_ab_paired.json              # Full 6-pair order-swapped A/B dataset & aggregate summary (v0.1.25)
 ```
@@ -190,12 +196,12 @@ python3 bench/verify_proof.py
 
 Test coverage across the workspace and kernel patch:
 
-- **72 Rust workspace tests** (`49` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and `< 8 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`, and `--restore-on-exit` with an unlimited ceiling and a closed output pipe.
+- **73 Rust workspace tests** (`50` unit + `5` adversarial in `awayctl`; `13` unit + `5` adversarial in `awayctl-sys`) running offline against `MockControl`: ABI struct sizes, ioctl constants, `WRITTEN(6)` ban, pagination deduplication, `-ENOSPC` direct `req.count` resize and fallback, CoW attribution math (including `-ENOENT` vanished-layer degradation), integer and string size parsing in `worker.toml`, `--disable` (`NO_LIMIT`) and `< 8 KiB` guards, `priority`/`pin` machine ID resolution, `audit` exit codes and `pinned_exceeds_keep`, PSI validation, `watch` 4 KiB page-alignment + hysteresis + `--thrash-high`, and `--restore-on-exit` with an unlimited ceiling and a closed output pipe.
 - **24 kernel module lib tests** (`worker/kernel` `cargo test --lib`) verifying ELF ioctl signatures, externs, stack frames, and struct sizes.
 - **9 live kernel integration tests** (`worker/kernel/tests/memory/away.rs`, raw log in [results/kernel_tests.log](results/kernel_tests.log)) run as root against the loaded patched `v0.1.25` module: `bulk_evicts_before_normal_and_high`, `pinned_region_never_evicts`, `cow_shared_layer_inherits_max_priority`, `all_pinned_exceeding_keep_does_not_deadlock`, `away_stats_matches_live_keep_and_thrash_counters`, `region_priority_invalid_args_rejected`, `bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling` (`56.94 pages/pass`), `a_lower_keep_is_enforced_after_priorities_change`, and `keep_holds_with_a_pinned_region_when_the_file_takes_no_more_pages`.
 - **Virtax's own memory suite** ([results/virtax_suite.log](results/virtax_suite.log)): upstream's `worker/kernel/tests/memory` has 123 tests, and no result differs between the unpatched `v0.1.25` module and the patched one. **120** ran and passed on both. Two more are helpers that other tests start in a second process, and one, `reading::a_running_machines_memory_is_read_through_the_module_and_through_a_mapping`, was **not exercised**: it needs a running machine named to it, and without one returns at once and reports `ok`.
 - **KASAN + lockdep KVM verification** ([results/kasan_lockdep.log](results/kasan_lockdep.log)): [bench/build_debug_kernel.sh](bench/build_debug_kernel.sh) builds Linux `6.18.0-boxd-debug` and [bench/kasan_lockdep.sh](bench/kasan_lockdep.sh) boots it in QEMU+KVM and runs the **9** kernel tests and `rmmod`, with **0** KASAN reports, lockdep splats or `BUG`/`WARNING` lines. The log shows the kernel's own config (`CONFIG_KASAN`, `CONFIG_PROVE_LOCKING` and the rest) and that the module was built with both. This build alone has a larger stack-frame limit, because KASAN's redzones take upstream functions over the usual 1024 bytes too.
-- **Offline evidence verifier** (`python3 bench/verify_proof.py`): Zero-dependency Python 3 script that recomputes all paired medians/ratios, checks order balance (`3 stock_first`, `3 patched_first`), asserts `0 B` VM-A eviction and `>= 8.0 pages/pass` bulk batching across all 6 pairs, and verifies `results/proof.json`, `results/proof_ab_kernel.json`, `results/proof_ab_paired.json`, `results/kernel_tests.log`, and `results/kasan_lockdep.log`.
+- **Offline evidence verifier** (`python3 bench/verify_proof.py`): Zero-dependency Python 3 script that recomputes all paired medians/ratios, checks order balance (`3 stock_first`, `3 patched_first`), asserts `0 B` VM-A eviction and `>= 8.0 pages/pass` bulk batching across all 6 pairs, and verifies `results/proof.json`, `results/proof_ab_kernel.json`, `results/proof_ab_paired.json`, `results/proof_ab_equal_ram.json` (and that both hosts held the same RAM there), `results/kernel_tests.log`, and `results/kasan_lockdep.log`.
 - **GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): `check` (`rustfmt`, `clippy -D warnings`, `cargo test --workspace`, `cargo build --release`), `patch-verify` (shallow-clones `boxd-sh/virtax` `v0.1.25`, runs `git apply --check` + `git apply` + `git diff --check`, and runs `python3 bench/verify_proof.py`), and `kernel-live` (on `ubuntu-26.04`: builds patched `v0.1.25` `virtax_host.ko` with `zig 0.17.1`, runs the 24 module ELF tests, loads the module via `sudo insmod`, executes all 9 live kernel integration tests plus live `awayctl status`/`audit --drain-check`, and fails on any `BUG:`, `WARNING:` or oops in `dmesg`).
 
 ## Commands
@@ -242,6 +248,24 @@ python3 bench/verify_proof.py
 
 bash bench/build_modules.sh /var/tmp/awayctl-modules
 MODULES_DIR=/var/tmp/awayctl-modules bash bench/prove_ab_paired.sh
+```
+
+### The same test with equal RAM (`results/proof_ab_equal_ram.json`)
+
+In the test above the pinned VM does not fit under `keep`, so the patched host holds more RAM than the stock one. This run asks whether that is the whole effect. `keep` is 768 MiB, which has room for the pinned VM, and both hosts end up holding the same memory. Everything else is the same: 6 pairs, order swapped, both modules built from the `v0.1.25` commit.
+
+| Metric (6-pair aggregate, `keep = 768 MiB`) | Stock (median / min - max) | Patched (`VM-A=pinned`, `VM-B=bulk`) |
+| :--- | :--- | :--- |
+| **Host memory held** | `758.5 MiB` (`753.5 - 762.5 MiB`) | `756.5 MiB` (`750.9 - 764.0 MiB`) |
+| **VM-A peak evicted (`away`)** | `606.4 MiB` (`605.3 - 606.8 MiB`) | **`0 B` in 6/6 pairs** |
+| **VM-A p99 latency under pressure** | `4,605.25 us` (`4,233.93 - 5,415.31 us`) | **`2.13 us`** (`0.66 - 4.51 us`) |
+| **p99 latency speedup (within-pair)** | Baseline | **Median `2,303x`** (`1,045x - 6,812x`) |
+
+VM-A is idle while the noisy VM writes, so on stock its pages are the coldest and go first. Reproduce it with the modules built above:
+
+```bash
+KEEP_BYTES=805306368 MODULES_DIR=/var/tmp/awayctl-modules RESULTS_DIR=/tmp/equal-ram \
+  PAIRED_RESULTS_PATH=results/proof_ab_equal_ram.json bash bench/prove_ab_paired.sh
 ```
 
 ### Stock ABI v2 proofs (`results/proof.json`)

@@ -5,6 +5,7 @@ Verifies:
   - results/proof.json
   - results/proof_ab_kernel.json
   - results/proof_ab_paired.json
+  - results/proof_ab_equal_ram.json
   - results/kernel_tests.log
   - results/kasan_lockdep.log
 """
@@ -458,6 +459,19 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     return errors, detail
 
 
+def verify_equal_ram(d: dict) -> list[str]:
+    """Both modules had room for the pinned VM under the same keep, and both kept to it."""
+    errors: list[str] = []
+    keep = int(d.get("keep_bytes") or 0)
+    check(errors, keep >= 768 << 20, f"keep_bytes {keep} leaves no room for the pinned VM")
+    for pair in d.get("pairs") or []:
+        for mode in ("stock", "patched"):
+            held = int(pair[mode]["host_mid"]["in_memory"])
+            off = abs(held - keep) / keep if keep else 1.0
+            check(errors, off <= 0.05, f"pair {pair.get('pair_index')} {mode}: host held {held} B, not within 5% of keep")
+    return errors
+
+
 def check_modules(errors: list[str], d: dict) -> None:
     """Both modules were built from one virtax commit, the patched one with the patch committed here."""
     check(errors, re.fullmatch(r"[0-9a-f]{40}", str(d.get("virtax_commit"))) is not None, "virtax_commit is missing")
@@ -611,6 +625,14 @@ def main() -> int:
     rows.append(("proof_ab_paired.json", "PASS" if not e3 else "FAIL", d3))
     if e3:
         all_errors["proof_ab_paired.json"] = e3
+
+    equal_ram = rdir / "proof_ab_equal_ram.json"
+    e6, d6 = verify_paired_ab(equal_ram, args.min_pairs, None)
+    if equal_ram.is_file():
+        e6 += verify_equal_ram(load_json(equal_ram))
+    rows.append((equal_ram.name, "PASS" if not e6 else "FAIL", d6))
+    if e6:
+        all_errors[equal_ram.name] = e6
 
     e4, d4 = verify_kernel_tests_log(rdir / "kernel_tests.log", tests)
     rows.append(("kernel_tests.log", "PASS" if not e4 else "FAIL", d4))
