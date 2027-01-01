@@ -11,13 +11,13 @@ With **the same RAM for both** (`keep = 768 MiB`, six order-swapped pairs), stoc
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
 
-<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, matching the demo video session): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json) and [results/proof_ab_kernel.json](results/proof_ab_kernel.json).</sub>
+<sub>Rendered from verbatim human-mode stdout captured live on <code>full-fern</code> (Virtax 0.1.21, Linux 6.18.0-boxd6, an earlier session than the video): <code>awayctl keep 256MiB</code> updates the kernel ceiling in 10 us with the full <code>cluster.toml</code> snippet, and <code>awayctl top</code> reconciles 5 regions and 6 deduplicated layers to 0 B delta against <code>HELD(12)</code>. Separate automated <code>--json</code> benchmark figures are in [results/proof.json](results/proof.json) and [results/proof_ab_kernel.json](results/proof_ab_kernel.json).</sub>
 
-**Demo video (2:43):** [Watch on YouTube](https://youtu.be/9EreEbWb7mw)
+**Demo video (2:07):** [Watch on YouTube](https://youtu.be/lWrrefXEExc)
 
 **Interactive replay:** [Explore the recorded kernel results](https://alvinagustus.github.io/awayctl/)
 
-> **Note:** The video shows an earlier build, so its numbers differ from the ones below. The current results are the tables in this README and the files in `results/`. The video was recorded before the `BULK` batching fix (`607d656`) and the `v0.1.25` rebase + 6-pair order-swapped trials + KASAN/lockdep verification. The tables below, [results/proof_ab_paired.json](results/proof_ab_paired.json), [results/proof_ab_kernel.json](results/proof_ab_kernel.json), [results/kernel_tests.log](results/kernel_tests.log), and [results/kasan_lockdep.log](results/kasan_lockdep.log) were recorded after both with the patch in this repository, and can be verified offline with `python3 bench/verify_proof.py`.
+> **Note:** The video replays two runs recorded with this build, one on stock `v0.1.25` and one with the patch: [results/video_run_stock.json](results/video_run_stock.json) and [results/video_run_patched.json](results/video_run_patched.json). They are single runs, so their latencies differ from the medians of the six pairs below. Check the recorded proofs offline with `python3 bench/verify_proof.py`.
 
 Built for the [virtax holiday hackathon](https://virtax.dev/hackathon/). Standalone Rust CLI, dual-mode against `virtax_host.ko` (`VIRTAX_ABI = 2`).
 
@@ -126,6 +126,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
     ├── kernel_tests.log                  # Raw output of 9 live kernel integration tests on v0.1.25
     ├── virtax_suite.log                 # Virtax's own memory suite, stock and patched, test by test
     ├── eviction_cost.log                # What an eviction costs with 0, 64 and 256 other regions, stock and patched
+    ├── video_run_stock.json, video_run_patched.json # The two runs the demo video replays
     ├── proof.json                        # Raw JSON output from bench/prove.sh
     ├── proof_ab_equal_ram.json          # The 6-pair A/B again with keep = 768 MiB, where both hosts hold the same RAM
     ├── proof_ab_kernel.json              # Reference single-pair A/B JSON (v0.1.25)
@@ -274,7 +275,7 @@ Measured live on Virtax `0.1.21` (`full-fern`, Linux `6.18.0-boxd6`, 4 vCPU, 16 
 
 ![Human-mode CLI output of awayctl watch hysteresis and live eviction captured on Virtax 0.1.21](docs/assets/terminal-watch.png)
 
-<sub>Rendered from verbatim human-mode stdout of <code>awayctl watch --restore-on-exit</code> captured live on <code>full-fern</code> (matching the demo video session): <code>INIT</code> (9 us), <code>RELAX</code> (9 us), 6x <code>TIGHTEN</code> (7-15 us) driving live eviction from <code>in_mem=187.10 MiB</code> to <code>113.23 MiB</code> (<code>away=2.42 -> 2.49 GiB</code>), <code>HOLD</code> at 128 MiB, and <code>RESTORE</code> (8 us back to 4.00 GiB). The table below reports the separate automated <code>bench/prove.sh --json</code> run in [results/proof.json](results/proof.json).</sub>
+<sub>Rendered from verbatim human-mode stdout of <code>awayctl watch --restore-on-exit</code> captured live on <code>full-fern</code> (an earlier session than the video): <code>INIT</code> (9 us), <code>RELAX</code> (9 us), 6x <code>TIGHTEN</code> (7-15 us) driving live eviction from <code>in_mem=187.10 MiB</code> to <code>113.23 MiB</code> (<code>away=2.42 -> 2.49 GiB</code>), <code>HOLD</code> at 128 MiB, and <code>RESTORE</code> (8 us back to 4.00 GiB). The table below reports the separate automated <code>bench/prove.sh --json</code> run in [results/proof.json](results/proof.json).</sub>
 
 | Proof | Result | Measured on live Virtax `0.1.21` ([results/proof.json](results/proof.json)) |
 | :--- | :--- | :--- |
