@@ -1,3 +1,6 @@
+use std::fmt;
+use std::io::{self, Write};
+
 use awayctl_sys::{AwayStats, HostHeld, PriorityResult, RegionPriority};
 use serde::Serialize;
 
@@ -71,49 +74,69 @@ impl From<PriorityResult> for PriorityOutput {
     }
 }
 
+/// Writes one line of output. A reader that went away, as in
+/// `awayctl status | head -3`, is no failure: the command has done its work by
+/// now, and its exit code still says how that went.
+fn write_line(out: &mut impl Write, line: fmt::Arguments<'_>) -> io::Result<()> {
+    match writeln!(out, "{line}") {
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
+/// `println!`, except that a closed pipe does not panic.
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        write_line(&mut io::stdout(), format_args!($($arg)*)).expect("failed printing to stdout")
+    };
+}
+
 pub fn print_json<T: Serialize>(value: &T) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    outln!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
 
 pub fn print_status_human(status: &StatusOutput) {
-    println!("Virtax Host Status (ABI v{})", status.abi_version);
-    println!("  in_memory : {}", format_bytes(status.held.in_memory));
-    println!("  put_away  : {}", format_bytes(status.held.put_away));
-    println!("  room      : {}", format_bytes(status.held.room));
-    println!("  layers    : {}", status.held.layers);
-    println!("  regions   : {}", status.held.regions);
-    println!("  keep src  : {}", status.keep_source.as_str());
+    outln!("Virtax Host Status (ABI v{})", status.abi_version);
+    outln!("  in_memory : {}", format_bytes(status.held.in_memory));
+    outln!("  put_away  : {}", format_bytes(status.held.put_away));
+    outln!("  room      : {}", format_bytes(status.held.room));
+    outln!("  layers    : {}", status.held.layers);
+    outln!("  regions   : {}", status.held.regions);
+    outln!("  keep src  : {}", status.keep_source.as_str());
 
     if let Some(stats) = &status.away_stats {
-        println!(
+        outln!(
             "Kernel Away Telemetry (features=0x{:x}, keep={}):",
             stats.features,
             format_optional_keep(stats.keep_bytes)
         );
-        println!(
+        outln!(
             "  pages     : evicted={} brought_in={} bring_faults={}",
-            stats.pages_evicted, stats.pages_brought_in, stats.bring_faults
+            stats.pages_evicted,
+            stats.pages_brought_in,
+            stats.bring_faults
         );
-        println!(
+        outln!(
             "  tiers     : bulk_evicts={} normal_evicts={} high_evicts={} skips_pinned={}",
             stats.evict_passes_bulk,
             stats.evict_passes_normal,
             stats.evict_passes_high,
             stats.evict_skips_pinned
         );
-        println!(
+        outln!(
             "  regions   : pinned={} bulk={}",
-            stats.pinned_regions, stats.bulk_regions
+            stats.pinned_regions,
+            stats.bulk_regions
         );
     } else {
-        println!("Kernel Away Telemetry: unavailable (stock ABI v2 kernel)");
+        outln!("Kernel Away Telemetry: unavailable (stock ABI v2 kernel)");
     }
 
     match &status.worker_put_away {
         Some(cfg) => {
-            println!("Worker Config ([own.put_away]):");
-            println!(
+            outln!("Worker Config ([own.put_away]):");
+            outln!(
                 "  file      : {}",
                 if cfg.file.is_empty() {
                     "<empty>"
@@ -122,49 +145,58 @@ pub fn print_status_human(status: &StatusOutput) {
                 }
             );
             if let Some(k) = cfg.keep_bytes {
-                println!("  keep      : {} ({k} B)", format_bytes(k));
+                outln!("  keep      : {} ({k} B)", format_bytes(k));
             }
             if let Some(s) = cfg.size_bytes {
-                println!("  size      : {} ({s} B)", format_bytes(s));
+                outln!("  size      : {} ({s} B)", format_bytes(s));
             }
         }
         None => {
-            println!("Worker Config ([own.put_away]): not configured");
+            outln!("Worker Config ([own.put_away]): not configured");
         }
     }
 
     match status.psi {
         Some(psi) => {
-            println!("Memory PSI (/proc/pressure/memory):");
-            println!(
+            outln!("Memory PSI (/proc/pressure/memory):");
+            outln!(
                 "  some      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
-                psi.some.avg10, psi.some.avg60, psi.some.avg300, psi.some.total_us
+                psi.some.avg10,
+                psi.some.avg60,
+                psi.some.avg300,
+                psi.some.total_us
             );
-            println!(
+            outln!(
                 "  full      : avg10={:.2} avg60={:.2} avg300={:.2} total={} us",
-                psi.full.avg10, psi.full.avg60, psi.full.avg300, psi.full.total_us
+                psi.full.avg10,
+                psi.full.avg60,
+                psi.full.avg300,
+                psi.full.total_us
             );
         }
         None => {
-            println!("Memory PSI (/proc/pressure/memory): unavailable");
+            outln!("Memory PSI (/proc/pressure/memory): unavailable");
         }
     }
 }
 
 fn print_reconciliation_footer(rec: &Reconciliation) {
-    println!();
-    println!("Reconciliation vs HELD(12):");
-    println!(
+    outln!("");
+    outln!("Reconciliation vs HELD(12):");
+    outln!(
         "  regions        : listed={} kernel={} drift={:+} duplicates_dropped={}",
-        rec.listed_regions, rec.kernel_regions, rec.region_count_drift, rec.duplicates_dropped
+        rec.listed_regions,
+        rec.kernel_regions,
+        rec.region_count_drift,
+        rec.duplicates_dropped
     );
-    println!(
+    outln!(
         "  region sums    : held={} away={} total={}",
         format_bytes(rec.sum_region_held_bytes),
         format_bytes(rec.sum_region_away_bytes),
         format_bytes(rec.sum_region_resident_bytes)
     );
-    println!(
+    outln!(
         "  dedup HOLDS(8) : {} ({} distinct layers) vs kernel={} delta={}",
         format_bytes(rec.dedup_holds_bytes),
         rec.distinct_layers_queried,
@@ -175,19 +207,27 @@ fn print_reconciliation_footer(rec: &Reconciliation) {
 
 pub fn print_top_human(report: &AttributionReport) {
     if report.regions.is_empty() {
-        println!("No active regions reported by kernel.");
+        outln!("No active regions reported by kernel.");
         print_reconciliation_footer(&report.reconciliation);
         return;
     }
 
-    println!(
+    outln!(
         "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
-        "MACHINE", "REGION", "PRIO", "HELD(RAM)", "AWAY(SWAP)", "SIZE", "UNIQUE", "SHARED", "DEPTH"
+        "MACHINE",
+        "REGION",
+        "PRIO",
+        "HELD(RAM)",
+        "AWAY(SWAP)",
+        "SIZE",
+        "UNIQUE",
+        "SHARED",
+        "DEPTH"
     );
-    println!("{}", "-".repeat(113));
+    outln!("{}", "-".repeat(113));
 
     for r in &report.regions {
-        println!(
+        outln!(
             "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
             truncate(&r.machine_id, 18),
             truncate(&r.region, 20),
@@ -207,7 +247,7 @@ pub fn print_layers_human(report: &AttributionReport, shared_only: bool) {
     let rows = &report.layers;
 
     if rows.is_empty() {
-        println!(
+        outln!(
             "{}",
             if shared_only {
                 "No shared CoW layers found."
@@ -219,11 +259,15 @@ pub fn print_layers_human(report: &AttributionReport, shared_only: bool) {
         return;
     }
 
-    println!(
+    outln!(
         "{:<24} {:<8} {:>4} {:>6} {:>12} MACHINES",
-        "LAYER", "CLASS", "REF", "RUNS", "BYTES"
+        "LAYER",
+        "CLASS",
+        "REF",
+        "RUNS",
+        "BYTES"
     );
-    println!("{}", "-".repeat(86));
+    outln!("{}", "-".repeat(86));
 
     for l in rows {
         let machines = if l.machines.is_empty() {
@@ -231,7 +275,7 @@ pub fn print_layers_human(report: &AttributionReport, shared_only: bool) {
         } else {
             l.machines.join(",")
         };
-        println!(
+        outln!(
             "{:<24} {:<8} {:>4} {:>6} {:>12} {}",
             truncate(&l.layer, 24),
             l.classification,
@@ -250,7 +294,7 @@ pub fn print_audit_human(report: &AuditReport) {
     } else {
         "DRAIN BLOCKED"
     };
-    println!(
+    outln!(
         "Audit Result: {status} (blockers={}, critical={}, warnings={}, regions={}, put_away={})",
         report.blocker_count,
         report.critical_count,
@@ -260,13 +304,13 @@ pub fn print_audit_human(report: &AuditReport) {
     );
 
     if report.findings.is_empty() {
-        println!("  No findings.");
+        outln!("  No findings.");
         return;
     }
 
-    println!();
-    println!("{:<9} {:<22} {:<20} DETAIL", "SEVERITY", "KIND", "REGION");
-    println!("{}", "-".repeat(96));
+    outln!("");
+    outln!("{:<9} {:<22} {:<20} DETAIL", "SEVERITY", "KIND", "REGION");
+    outln!("{}", "-".repeat(96));
     for f in &report.findings {
         let sev = match f.severity {
             AuditSeverity::Blocker => "BLOCKER",
@@ -274,7 +318,7 @@ pub fn print_audit_human(report: &AuditReport) {
             AuditSeverity::Warning => "WARNING",
         };
         let region = f.region.as_deref().unwrap_or("<global>");
-        println!(
+        outln!(
             "{:<9} {:<22} {:<20} {}",
             sev,
             f.kind,
@@ -293,10 +337,10 @@ fn format_optional_keep(val: Option<u64>) -> String {
 
 pub fn print_keep_human(res: &KeepOutput) {
     if res.disabled {
-        println!("Updated put_away: DISABLED (empty backing file, unlimited keep)");
+        outln!("Updated put_away: DISABLED (empty backing file, unlimited keep)");
     } else {
-        println!("Updated put_away atomically (zero drain):");
-        println!("  file      : {}", res.file);
+        outln!("Updated put_away atomically (zero drain):");
+        outln!("  file      : {}", res.file);
     }
     if let Some(prev) = res.previous_keep_bytes {
         let src = match res.previous_keep_source {
@@ -304,29 +348,29 @@ pub fn print_keep_human(res: &KeepOutput) {
             KeepSource::Config => "worker.toml",
             KeepSource::None => "unknown",
         };
-        println!(
+        outln!(
             "  prev keep : {} ({prev} B) (from {src})",
             format_bytes(prev)
         );
     }
-    println!(
+    outln!(
         "  requested : {}",
         format_optional_keep(res.requested_keep_bytes)
     );
-    println!("  keeping   : {}", format_optional_keep(res.keeping_bytes));
-    println!(
+    outln!("  keeping   : {}", format_optional_keep(res.keeping_bytes));
+    outln!(
         "  room      : {} ({} B)",
         format_bytes(res.room_bytes),
         res.room_bytes
     );
-    println!("  latency   : {} us", res.latency_us);
-    println!("  ephemeral : true (lives in virtax_host.ko RAM until virtax-worker restarts)");
+    outln!("  latency   : {} us", res.latency_us);
+    outln!("  ephemeral : true (lives in virtax_host.ko RAM until virtax-worker restarts)");
 
     if let (false, Some(req_bytes)) = (res.disabled, res.requested_keep_bytes) {
-        println!();
-        println!("To keep it across virtax-worker restarts, give the worker's [[worker]] block in");
-        println!("cluster.toml this line and run virtax-install up:");
-        println!(
+        outln!("");
+        outln!("To keep it across virtax-worker restarts, give the worker's [[worker]] block in");
+        outln!("cluster.toml this line and run virtax-install up:");
+        outln!(
             "  {}",
             put_away_setting(&res.file, res.backing_size_bytes, req_bytes)
         );
@@ -344,16 +388,18 @@ fn put_away_setting(file: &str, size_bytes: Option<u64>, keep_bytes: u64) -> Str
 
 pub fn print_priority_human(res: &PriorityOutput) {
     if res.queried {
-        println!(
+        outln!(
             "Region '{}' eviction priority: {} (code {})",
             res.region,
             res.priority,
             res.priority.as_u32()
         );
     } else {
-        println!(
+        outln!(
             "Updated region '{}' eviction priority: {} -> {}",
-            res.region, res.previous, res.priority
+            res.region,
+            res.previous,
+            res.priority
         );
     }
 }
@@ -413,7 +459,30 @@ fn truncate(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::put_away_setting;
+    use super::{put_away_setting, write_line};
+    use std::io::{self, ErrorKind, Write};
+
+    struct Fails(ErrorKind);
+
+    impl Write for Fails {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_reader_that_went_away_is_no_failure_but_a_full_disk_is() {
+        let line = format_args!("in_memory : {}", 1);
+        assert!(write_line(&mut Fails(ErrorKind::BrokenPipe), line).is_ok());
+        assert!(write_line(&mut Fails(ErrorKind::StorageFull), line).is_err());
+        let mut out = Vec::new();
+        write_line(&mut out, line).unwrap();
+        assert_eq!(out, b"in_memory : 1\n");
+    }
 
     #[test]
     fn put_away_setting_is_the_documented_inline_table() {
