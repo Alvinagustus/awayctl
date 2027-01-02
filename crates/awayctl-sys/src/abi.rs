@@ -14,6 +14,11 @@ pub const NAME_LEN: usize = 64;
 pub const PATH_LEN: usize = 4096;
 pub const MIN_ABI_VERSION: u32 = 2;
 
+/// Failure codes of the module for what it does not have.
+pub const NO_SUCH_LAYER: u32 = 1;
+pub const NO_SUCH_REGION: u32 = 2;
+pub const NO_SUCH_MEMORY: u32 = 5;
+
 pub const PRIORITY_BULK: u32 = 0;
 pub const PRIORITY_NORMAL: u32 = 1;
 pub const PRIORITY_HIGH: u32 = 2;

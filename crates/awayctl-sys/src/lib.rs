@@ -20,7 +20,6 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::str::FromStr;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -147,10 +146,7 @@ impl RegionPriority {
             PRIORITY_NORMAL => Ok(Self::Normal),
             PRIORITY_HIGH => Ok(Self::High),
             PRIORITY_PINNED => Ok(Self::Pinned),
-            other => Err(SysError::KernelFailure {
-                op: "REGION_PRIORITY",
-                code: other,
-            }),
+            raw => Err(SysError::UnknownTier { raw }),
         }
     }
 }
@@ -164,22 +160,6 @@ impl fmt::Display for RegionPriority {
             Self::Pinned => "pinned",
         };
         f.write_str(s)
-    }
-}
-
-impl FromStr for RegionPriority {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "bulk" | "0" => Ok(Self::Bulk),
-            "normal" | "1" => Ok(Self::Normal),
-            "high" | "2" => Ok(Self::High),
-            "pinned" | "3" => Ok(Self::Pinned),
-            other => Err(format!(
-                "invalid region priority '{other}'; expected bulk, normal, high, or pinned"
-            )),
-        }
     }
 }
 
@@ -732,16 +712,6 @@ mod tests {
         assert_eq!(queried.previous, RegionPriority::Pinned);
         assert_eq!(queried.priority, RegionPriority::Pinned);
         assert!(queried.queried);
-
-        assert_eq!(
-            "BULK".parse::<RegionPriority>().unwrap(),
-            RegionPriority::Bulk
-        );
-        assert_eq!(
-            "3".parse::<RegionPriority>().unwrap(),
-            RegionPriority::Pinned
-        );
-        assert!("extreme".parse::<RegionPriority>().is_err());
     }
 
     #[test]
@@ -771,14 +741,10 @@ mod tests {
         ] {
             assert_eq!(tier.to_string(), text);
             assert_eq!(RegionPriority::from_u32(tier.as_u32()).unwrap(), tier);
-            assert_eq!(text.parse::<RegionPriority>().unwrap(), tier);
         }
         assert!(matches!(
             RegionPriority::from_u32(4),
-            Err(SysError::KernelFailure {
-                op: "REGION_PRIORITY",
-                code: 4
-            })
+            Err(SysError::UnknownTier { raw: 4 })
         ));
     }
 

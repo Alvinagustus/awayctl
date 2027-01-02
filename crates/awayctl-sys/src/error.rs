@@ -1,6 +1,8 @@
 use std::io;
 use thiserror::Error;
 
+use crate::abi::{NO_SUCH_LAYER, NO_SUCH_MEMORY, NO_SUCH_REGION};
+
 #[derive(Debug, Error)]
 pub enum SysError {
     #[error("failed to read kernel ABI version from {path}: {source}")]
@@ -39,6 +41,9 @@ pub enum SysError {
     #[error("ioctl {op} returned kernel failure code {code}{}", meaning(*.code))]
     KernelFailure { op: &'static str, code: u32 },
 
+    #[error("virtax_host.ko answered with an eviction tier awayctl does not know: {raw}")]
+    UnknownTier { raw: u32 },
+
     #[error("name '{name}' is invalid: {reason}")]
     InvalidName { name: String, reason: &'static str },
 
@@ -56,6 +61,20 @@ pub enum SysError {
     RegionsLimitExceeded { pages: usize },
 }
 
+impl SysError {
+    /// Whether the region, layer or memory asked about is not there. A VM that
+    /// stops between two calls takes them with it.
+    pub fn is_gone(&self) -> bool {
+        match self {
+            Self::KernelFailure { code, .. } => {
+                matches!(*code, NO_SUCH_LAYER | NO_SUCH_REGION | NO_SUCH_MEMORY)
+            }
+            Self::Ioctl { source, .. } => source.kind() == io::ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+}
+
 /// What the refusals of a `PUT_AWAY` mean that the module gives from virtax 0.1.27 and 0.1.28 on.
 fn meaning(code: u32) -> &'static str {
     match code {
@@ -68,6 +87,16 @@ fn meaning(code: u32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_thing_that_is_not_there_is_gone() {
+        let failure = |code| SysError::KernelFailure { op: "HOLDS", code };
+        for code in 0..=12 {
+            assert_eq!(failure(code).is_gone(), [1, 2, 5].contains(&code), "{code}");
+        }
+        assert!(!SysError::UnknownTier { raw: 2 }.is_gone());
+        assert!(!SysError::Unsupported { op: "HOLDS" }.is_gone());
+    }
 
     #[test]
     fn a_refused_put_away_says_why_and_an_unknown_code_stays_a_number() {

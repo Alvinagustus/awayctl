@@ -115,18 +115,9 @@ pub fn build_attribution(
     for (layer_name, refcount) in &layer_refcounts {
         let holds = match control.holds(layer_name) {
             Ok(h) => h,
-            Err(SysError::Ioctl {
-                op: "HOLDS",
-                ref source,
-            }) if source.kind() == std::io::ErrorKind::NotFound => {
+            Err(err) if err.is_gone() => {
                 warnings.push(format!(
-                    "layer '{layer_name}' vanished before HOLDS(8) (-ENOENT); skipping"
-                ));
-                continue;
-            }
-            Err(SysError::KernelFailure { op: "HOLDS", code }) => {
-                warnings.push(format!(
-                    "layer '{layer_name}' unavailable during HOLDS(8) (kernel failure code {code}); skipping"
+                    "layer '{layer_name}' vanished before HOLDS(8) ({err}); skipping"
                 ));
                 continue;
             }
@@ -468,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn skips_vanished_layer_on_enoent_with_warning() {
+    fn skips_a_vanished_layer_with_a_warning() {
         struct VanishingControl;
         impl VirtaxControl for VanishingControl {
             fn held(&self) -> Result<HostHeld, SysError> {
@@ -497,9 +488,9 @@ mod tests {
                 })
             }
             fn holds(&self, _layer: &str) -> Result<awayctl_sys::LayerHolds, SysError> {
-                Err(SysError::Ioctl {
+                Err(SysError::KernelFailure {
                     op: "HOLDS",
-                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "no such layer"),
+                    code: 1,
                 })
             }
             fn put_away(
@@ -529,7 +520,7 @@ mod tests {
         assert!(report
             .warnings
             .iter()
-            .any(|w| w.contains("lay-gone") && w.contains("-ENOENT")));
+            .any(|w| w.contains("lay-gone") && w.contains("vanished")));
     }
 
     #[test]

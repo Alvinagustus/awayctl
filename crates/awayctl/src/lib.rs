@@ -14,12 +14,11 @@ pub mod watch;
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use awayctl_sys::{AwayStats, RegionPriority, SysError, VirtaxControl};
+use awayctl_sys::{AwayStats, PriorityResult, RegionPriority, SysError, VirtaxControl};
 
-use crate::cli::PriorityArg;
 use crate::config::{load_worker_config, WorkerPutAwayConfig};
 use crate::metadata::HeldMetadata;
-use crate::output::{KeepOutput, PriorityOutput};
+use crate::output::KeepOutput;
 
 /// Memory that is held in RAM for some VMs, by `pin` or by `guard`, may take this
 /// much of keep. What is left has to hold the working set of everything else.
@@ -117,14 +116,8 @@ pub fn resolve_priority_target(
     target: &str,
     meta: &HeldMetadata,
 ) -> Result<(String, Option<String>)> {
-    if let Some(machine_meta) = meta.machines.get(target) {
-        let regions: Vec<&str> = machine_meta
-            .regions
-            .iter()
-            .map(|r| r.name.as_str())
-            .filter(|name| !name.is_empty())
-            .collect();
-        return match regions.as_slice() {
+    if meta.machines.contains_key(target) {
+        return match meta.regions_of(target).as_slice() {
             [] => bail!("machine '{target}' has no memory regions recorded in held.json"),
             [single] => Ok(((*single).to_string(), Some(target.to_string()))),
             many => bail!(
@@ -139,21 +132,24 @@ pub fn resolve_priority_target(
     Ok((target.to_string(), None))
 }
 
+/// As `resolve_priority_target`, for a target that may come and go: none when it
+/// names a machine that is not on this host now.
+pub fn locate(target: &str, meta: &HeldMetadata) -> Result<Option<String>> {
+    if target.starts_with("mch_") && meta.regions_of(target).is_empty() {
+        return Ok(None);
+    }
+    let (region, _) = resolve_priority_target(target, meta)?;
+    Ok(Some(region))
+}
+
 /// Set or query a region's eviction priority tier via `REGION_PRIORITY(17)`.
 pub fn execute_priority(
     control: &dyn VirtaxControl,
     region: &str,
-    tier: PriorityArg,
-) -> Result<PriorityOutput> {
-    let target = match tier {
-        PriorityArg::Bulk => Some(RegionPriority::Bulk),
-        PriorityArg::Normal => Some(RegionPriority::Normal),
-        PriorityArg::High => Some(RegionPriority::High),
-        PriorityArg::Pinned => Some(RegionPriority::Pinned),
-        PriorityArg::Query => None,
-    };
-    match control.region_priority(region, target) {
-        Ok(res) => Ok(res.into()),
+    tier: Option<RegionPriority>,
+) -> Result<PriorityResult> {
+    match control.region_priority(region, tier) {
+        Ok(res) => Ok(res),
         Err(SysError::Unsupported { .. }) => {
             bail!("kernel module does not support REGION_PRIORITY(17) (-ENOTTY); load patched virtax_host.ko with tiered eviction enabled")
         }
@@ -442,12 +438,12 @@ mod tests {
         mock.region_priorities
             .borrow_mut()
             .insert("r-a".into(), RegionPriority::Normal);
-        let pinned = execute_priority(&mock, "r-a", PriorityArg::Pinned).unwrap();
+        let pinned = execute_priority(&mock, "r-a", Some(RegionPriority::Pinned)).unwrap();
         assert_eq!(pinned.previous, RegionPriority::Normal);
         assert_eq!(pinned.priority, RegionPriority::Pinned);
         assert!(!pinned.queried);
 
-        let queried = execute_priority(&mock, "r-a", PriorityArg::Query).unwrap();
+        let queried = execute_priority(&mock, "r-a", None).unwrap();
         assert_eq!(queried.priority, RegionPriority::Pinned);
         assert!(queried.queried);
 
@@ -455,10 +451,10 @@ mod tests {
             priority_unsupported: true,
             ..Default::default()
         };
-        let err = execute_priority(&stock, "r-a", PriorityArg::Bulk).unwrap_err();
+        let err = execute_priority(&stock, "r-a", Some(RegionPriority::Bulk)).unwrap_err();
         assert!(err.to_string().contains("REGION_PRIORITY(17)"));
         stock.priority_unsupported = false;
-        assert!(execute_priority(&stock, "r-a", PriorityArg::Query).is_err());
+        assert!(execute_priority(&stock, "r-a", None).is_err());
     }
 
     #[test]
@@ -539,7 +535,7 @@ mod tests {
             let decoded: RegionPriority = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, tier);
         }
-        let out = PriorityOutput {
+        let out = PriorityResult {
             region: "r-a".into(),
             priority: RegionPriority::Pinned,
             previous: RegionPriority::Normal,

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use awayctl_sys::RegionPriority;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +138,19 @@ pub enum PriorityArg {
     High,
     Pinned,
     Query,
+}
+
+impl PriorityArg {
+    /// The tier to set, or none to query.
+    pub fn tier(self) -> Option<RegionPriority> {
+        match self {
+            Self::Bulk => Some(RegionPriority::Bulk),
+            Self::Normal => Some(RegionPriority::Normal),
+            Self::High => Some(RegionPriority::High),
+            Self::Pinned => Some(RegionPriority::Pinned),
+            Self::Query => None,
+        }
+    }
 }
 
 #[derive(Debug, Args)]

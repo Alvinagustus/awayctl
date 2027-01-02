@@ -1,14 +1,14 @@
 use std::time::{Duration, Instant};
 
 use awayctl::audit::{run_audit, AuditSeverity, DEFAULT_WARN_LAYERS};
-use awayctl::cli::{PriorityArg, PsiMetric};
+use awayctl::cli::PsiMetric;
 use awayctl::metadata::{load_held_json_or_empty, parse_held_json, HeldMetadata};
 use awayctl::psi::{MemoryPsi, PsiLine};
 use awayctl::watch::{
     compute_thrash_rate, sync_live_keep, WatchAction, WatchConfig, WatchController,
 };
 use awayctl::{execute_priority, resolve_live_keep, resolve_priority_target, KeepSource};
-use awayctl_sys::{AwayStats, HostHeld, MockControl, NO_LIMIT};
+use awayctl_sys::{AwayStats, HostHeld, MockControl, RegionPriority, NO_LIMIT};
 
 fn base_watch_config() -> WatchConfig {
     WatchConfig {
@@ -67,7 +67,7 @@ fn resolve_priority_target_adversarial_cases() {
     assert_eq!(empty_target, "");
     assert_eq!(from_mch, None);
     let mock = MockControl::default();
-    assert!(execute_priority(&mock, &empty_target, PriorityArg::Query).is_err());
+    assert!(execute_priority(&mock, &empty_target, None).is_err());
 
     // Unknown mch_* fails with clear error.
     let err_unknown = resolve_priority_target("mch_does_not_exist", &meta).unwrap_err();
@@ -325,63 +325,7 @@ fn resolve_live_keep_and_priority_enotty_fallback() {
     assert_eq!(k_none, None);
     assert_eq!(src_none, KeepSource::None);
 
-    let err = execute_priority(&stock, "region-1", PriorityArg::Pinned).unwrap_err();
+    let err = execute_priority(&stock, "region-1", Some(RegionPriority::Pinned)).unwrap_err();
     assert!(err.to_string().contains("REGION_PRIORITY(17)"));
     assert!(err.to_string().contains("-ENOTTY"));
-}
-
-#[test]
-fn watch_dry_run_progresses_across_ticks_with_static_live_keep() {
-    use awayctl_sys::VirtaxControl;
-
-    let mut cfg = base_watch_config();
-    cfg.dry_run = true;
-    cfg.cooldown = Duration::from_secs(1);
-
-    let mock = MockControl {
-        held: held_sample(1024 * 1024 * 1024),
-        away_stats: Some(AwayStats {
-            keep_bytes: Some(512 * 1024 * 1024),
-            features: 3,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-
-    let mut ctrl = WatchController::new(cfg.clone()).unwrap();
-    let mut current_keep = 512 * 1024 * 1024;
-    let t0 = Instant::now();
-
-    // Tick 1: high PSI tightens simulated keep from 512 MiB -> 384 MiB.
-    let live_keep_1 = mock.away_stats().unwrap().keep_bytes;
-    if !ctrl.config().dry_run {
-        current_keep = sync_live_keep(current_keep, live_keep_1);
-    }
-    let d1 = ctrl.evaluate(t0, &psi_sample(20.0), &mock.held, current_keep, None);
-    assert_eq!(d1.action, WatchAction::Tighten);
-    assert_eq!(d1.old_keep_bytes, 512 * 1024 * 1024);
-    assert_eq!(d1.new_keep_bytes, 384 * 1024 * 1024);
-    assert!(d1.dry_run);
-    current_keep = d1.new_keep_bytes;
-    ctrl.record_change(t0);
-
-    // Tick 2: kernel still reports static 512 MiB; dry-run must keep progressing 384 MiB -> 256 MiB.
-    let t1 = t0 + Duration::from_secs(2);
-    let live_keep_2 = mock.away_stats().unwrap().keep_bytes;
-    assert_eq!(live_keep_2, Some(512 * 1024 * 1024));
-    if !ctrl.config().dry_run {
-        current_keep = sync_live_keep(current_keep, live_keep_2);
-    }
-    let d2 = ctrl.evaluate(t1, &psi_sample(20.0), &mock.held, current_keep, None);
-    assert_eq!(d2.action, WatchAction::Tighten);
-    assert_eq!(d2.old_keep_bytes, 384 * 1024 * 1024);
-    assert_eq!(d2.new_keep_bytes, 256 * 1024 * 1024);
-    assert!(mock.with_put_away_calls().is_empty());
-
-    // Confirm run_watch itself retains the dry_run guard before sync_live_keep.
-    let watch_src = include_str!("../src/watch.rs");
-    assert!(
-        watch_src.contains("if !controller.config().dry_run {\n                current_keep = sync_live_keep(current_keep, live_keep_bytes);\n            }"),
-        "watch.rs must guard sync_live_keep with !controller.config().dry_run"
-    );
 }

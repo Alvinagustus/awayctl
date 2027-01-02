@@ -8,7 +8,9 @@
 //!
 //! It is a weaker promise than a pin: the clock still unmaps the pages it
 //! passes, so the VM pays a short fault to reach one again, and a page can go
-//! to disk when the clock comes round faster than `guard` does.
+//! to disk when the clock comes round faster than `guard` does. It sees that
+//! only for a VM's own layer: the module does not tell which pages of a shared
+//! one are put away, so those are read in again without being counted.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,15 +18,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use awayctl_sys::{
-    own_cpu_time, GuestMemory, ListedRegion, PageRun, ReadThrough, SysError, VirtaxControl,
-    PAGE_SIZE,
+    own_cpu_time, GuestMemory, ListedRegion, PageRun, SysError, VirtaxControl, PAGE_SIZE,
 };
 use serde::Serialize;
 
 use crate::bytes::format_bytes;
 use crate::metadata::{build_layer_stack, HeldMetadata};
 use crate::stop::rest;
-use crate::{most_held_under, resolve_priority_target};
+use crate::{locate, most_held_under};
 
 /// Runs nearer to each other than this are read as one: a page no layer has
 /// costs a read of the shared zero page, a call costs more.
@@ -34,10 +35,10 @@ const NEAR: u64 = 16 * PAGE_SIZE;
 /// which it cannot while a pass has it. A longer pause always lets it in.
 pub const MIN_PAUSE: Duration = Duration::from_millis(60);
 
-/// A pass that finds more than this much put away is a lost one.
+/// A pass that finds more than this much of a VM put away is a lost one.
 const LOST_PERCENT: u64 = 10;
 
-/// So many lost passes one after the other end the guard, and so many failed.
+/// So many lost passes one after the other end the guard, and so many empty ones.
 const MOST_LOST: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,38 +101,44 @@ pub fn join_runs(mut runs: Vec<PageRun>) -> Vec<PageRun> {
     joined
 }
 
-/// The listed region of each target that is on this host now.
+/// The listed region of each target, and the targets that are not on this host now.
 fn find<'a>(
-    targets: &[String],
+    targets: &'a [String],
     meta: &HeldMetadata,
     listed: &'a [ListedRegion],
-) -> Vec<&'a ListedRegion> {
+) -> Result<(Vec<&'a ListedRegion>, Vec<&'a str>)> {
     let mut seen = BTreeSet::new();
-    targets
-        .iter()
-        .filter_map(|target| resolve_priority_target(target, meta).ok())
-        .filter_map(|(name, _)| listed.iter().find(|region| region.region == name))
-        .filter(|region| !region.memory.is_empty() && seen.insert(region.region.as_str()))
-        .collect()
+    let (mut found, mut missing) = (Vec::new(), Vec::new());
+    for target in targets {
+        let here = locate(target, meta)?.and_then(|name| {
+            listed
+                .iter()
+                .find(|region| region.region == name && !region.memory.is_empty())
+        });
+        match here {
+            Some(region) if seen.insert(region.region.as_str()) => found.push(region),
+            Some(_) => {}
+            None => missing.push(target.as_str()),
+        }
+    }
+    Ok((found, missing))
 }
 
-/// A VM that stops between two calls takes its region, layers and memory with
-/// it, and the module says so with a failure code, not an errno.
+/// None when what was asked about went away with its VM.
 fn went_away<T>(answer: Result<T, SysError>) -> Result<Option<T>, SysError> {
     match answer {
         Ok(value) => Ok(Some(value)),
-        Err(SysError::KernelFailure { .. }) => Ok(None),
+        Err(err) if err.is_gone() => Ok(None),
         Err(err) => Err(err),
     }
 }
 
-/// What a pass found and did, or that the VM went away under it.
-fn read_region(
+/// What a VM's layers have, or none when it went away.
+fn runs_of(
     control: &dyn VirtaxControl,
-    guest: &dyn GuestMemory,
     region: &ListedRegion,
     meta: &HeldMetadata,
-) -> Result<Option<(u64, ReadThrough)>> {
+) -> Result<Option<Vec<PageRun>>> {
     let (_, _, layers) = build_layer_stack(&region.region, &region.own, meta);
     let mut runs = Vec::new();
     for layer in layers {
@@ -140,9 +147,11 @@ fn read_region(
             None => return Ok(None),
         }
     }
-    let runs = join_runs(runs);
-    let bytes = runs.iter().map(|run| run.size_bytes).sum();
-    Ok(went_away(guest.read_through(&region.memory, &runs))?.map(|read| (bytes, read)))
+    Ok(Some(join_runs(runs)))
+}
+
+fn bytes_of(runs: &[PageRun]) -> u64 {
+    runs.iter().map(|run| run.size_bytes).sum()
 }
 
 /// Runs passes until `running` is cleared or the VMs are gone.
@@ -152,7 +161,7 @@ fn read_region(
 pub fn guard_until_stopped(
     control: &dyn VirtaxControl,
     guest: &dyn GuestMemory,
-    held: &mut dyn FnMut() -> HeldMetadata,
+    held: &mut dyn FnMut() -> Result<HeldMetadata>,
     targets: &[String],
     cfg: GuardConfig,
     running: &AtomicBool,
@@ -169,15 +178,40 @@ pub fn guard_until_stopped(
             break GuardEnd::Stopped;
         }
         let began = Instant::now();
-        let meta = held();
+        let meta = held()?;
         let listed = control.regions()?.entries;
-        let found = find(targets, &meta, &listed);
+        let (found, missing) = find(targets, &meta, &listed)?;
+        if passes == 0 && !missing.is_empty() {
+            bail!("not on this host: {}", missing.join(", "));
+        }
+
+        let mut wanted = Vec::with_capacity(found.len());
+        for region in found {
+            if let Some(runs) = runs_of(control, region, &meta)? {
+                wanted.push((region, runs));
+            }
+        }
+        // Before anything is read: bringing in what does not fit would push out
+        // the other VMs' memory first.
+        if let Some(keep) = cfg.keep_bytes {
+            let bytes: u64 = wanted.iter().map(|(_, runs)| bytes_of(runs)).sum();
+            if bytes > most_held_under(keep) {
+                bail!(
+                    "the guarded memory ({}) does not fit in keep ({}) with room for anything else; raise keep, or guard fewer VMs",
+                    format_bytes(bytes),
+                    format_bytes(keep)
+                );
+            }
+        }
 
         let mut pass = GuardPass::default();
-        for region in &found {
-            let Some((bytes, read)) = read_region(control, guest, region, &meta)? else {
+        let mut lost_one = false;
+        for (region, runs) in wanted {
+            let Some(read) = went_away(guest.read_through(&region.memory, &runs))? else {
                 continue;
             };
+            let bytes = bytes_of(&runs);
+            lost_one |= region.away_bytes > bytes / 100 * LOST_PERCENT;
             pass.regions.push(region.region.clone());
             pass.guarded_bytes += bytes;
             pass.away_bytes_before += region.away_bytes;
@@ -185,9 +219,6 @@ pub fn guard_until_stopped(
         }
 
         if pass.regions.is_empty() {
-            if passes == 0 && found.is_empty() {
-                bail!("none of the VMs is on this host: {}", targets.join(", "));
-            }
             // held.json is rewritten after the module's own list changes, so
             // one look at a moment between the two is not taken for the end.
             empty += 1;
@@ -199,17 +230,8 @@ pub fn guard_until_stopped(
         }
         empty = 0;
 
-        if let Some(keep) = cfg.keep_bytes {
-            if pass.guarded_bytes > most_held_under(keep) {
-                bail!(
-                    "the guarded memory ({}) does not fit in keep ({}) with room for anything else; raise keep, or guard fewer VMs",
-                    format_bytes(pass.guarded_bytes),
-                    format_bytes(keep)
-                );
-            }
-        }
         // The first pass brings back what was put away before the guard came.
-        if passes > 0 && pass.away_bytes_before > pass.guarded_bytes / 100 * LOST_PERCENT {
+        if passes > 0 && lost_one {
             lost += 1;
             if lost == MOST_LOST {
                 bail!(
@@ -254,7 +276,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
-    use awayctl_sys::{HostHeld, LayerHolds, MockControl};
+    use awayctl_sys::{HostHeld, LayerHolds, MockControl, ReadThrough};
 
     use super::*;
     use crate::metadata::parse_held_json;
@@ -361,7 +383,7 @@ mod tests {
         let summary = guard_until_stopped(
             control,
             guest,
-            &mut || meta.clone(),
+            &mut || Ok(meta.clone()),
             &[target.to_string()],
             cfg,
             guest.running,
@@ -434,6 +456,7 @@ mod tests {
             let guest = Guest::new(1, &running);
             let answer = guard(&control, &guest, &meta, "region-1", config(Some(keep)));
             assert_eq!(answer.is_ok(), fits, "keep {keep}: {answer:?}");
+            assert_eq!(guest.read.borrow().is_empty(), !fits, "keep {keep}");
         }
     }
 
@@ -456,6 +479,26 @@ mod tests {
     }
 
     #[test]
+    fn a_small_vm_that_is_lost_is_not_hidden_by_a_large_one() {
+        let mut control = control(vec![region("large", 0), region("small", 10 * MIB)]);
+        let small = control.holds.get_mut("small.own").unwrap();
+        small.runs = vec![run(0, 20 * MIB)];
+        let running = AtomicBool::new(true);
+        let guest = Guest::new(100, &running);
+        let err = guard_until_stopped(
+            &control,
+            &guest,
+            &mut || Ok(HeldMetadata::default()),
+            &["large".to_string(), "small".to_string()],
+            config(None),
+            &running,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("guard is losing"), "{err}");
+    }
+
+    #[test]
     fn a_vm_that_goes_away_ends_the_guard_without_an_error() {
         let control = control(vec![region("region-1", 0)]);
         let running = AtomicBool::new(true);
@@ -471,6 +514,24 @@ mod tests {
         .unwrap();
         assert_eq!(summary.end, GuardEnd::Gone);
         assert_eq!(summary.passes, 2);
+    }
+
+    #[test]
+    fn every_vm_has_to_be_here_when_the_guard_starts() {
+        let control = control(vec![region("region-1", 0)]);
+        let running = AtomicBool::new(true);
+        let guest = Guest::new(1, &running);
+        let err = guard_until_stopped(
+            &control,
+            &guest,
+            &mut || Ok(HeldMetadata::default()),
+            &["region-1".to_string(), "region-8".to_string()],
+            config(None),
+            &running,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "not on this host: region-8");
     }
 
     #[test]

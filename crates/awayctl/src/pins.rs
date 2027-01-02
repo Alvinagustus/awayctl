@@ -5,7 +5,7 @@
 //! VMs when the host or the module starts anew. A saved pin names the machine
 //! instead, and `awayctl repin` sets it again on the region the machine has now.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
@@ -14,15 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use awayctl_sys::{RegionPriority, SysError, VirtaxControl};
+use awayctl_sys::{PriorityResult, RegionPriority, SysError, VirtaxControl};
 use serde::{Deserialize, Serialize};
 
 use crate::bytes::format_bytes;
-use crate::cli::PriorityArg;
-use crate::metadata::{HeldMetadata, MachineHeldMeta};
-use crate::output::PriorityOutput;
+use crate::metadata::HeldMetadata;
 use crate::stop::rest;
-use crate::{execute_priority, most_held_under, resolve_priority_target, MOST_OF_KEEP_PERCENT};
+use crate::{execute_priority, locate, most_held_under, MOST_OF_KEEP_PERCENT};
 
 pub const DEFAULT_PINS_PATH: &str = "/var/lib/awayctl/pins.json";
 
@@ -31,10 +29,21 @@ pub struct PinStore {
     path: PathBuf,
 }
 
+/// What was asked for with a saved pin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinOptions {
+    /// Pin even what is over the limit.
+    pub over_limit: bool,
+}
+
+/// The saved pins by machine ID.
+pub type Saved = BTreeMap<String, PinOptions>;
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinFile {
-    machines: BTreeSet<String>,
+    machines: Saved,
 }
 
 impl PinStore {
@@ -45,10 +54,10 @@ impl PinStore {
     }
 
     /// The saved machines; none when nothing was ever saved.
-    pub fn load(&self) -> Result<BTreeSet<String>> {
+    pub fn load(&self) -> Result<Saved> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Saved::new()),
             Err(err) => return Err(err).with_context(|| format!("reading {}", self.shown())),
         };
         let file: PinFile =
@@ -56,25 +65,38 @@ impl PinStore {
         Ok(file.machines)
     }
 
-    /// Saves `machine`; false when it was saved already.
-    pub fn add(&self, machine: &str) -> Result<bool> {
-        self.change(|machines| machines.insert(machine.to_string()))
+    pub fn add(&self, machine: &str, options: PinOptions) -> Result<()> {
+        self.change(|machines| machines.insert(machine.to_string(), options) != Some(options))?;
+        Ok(())
     }
 
     /// Forgets `machine`; false when it was not saved.
     pub fn remove(&self, machine: &str) -> Result<bool> {
-        self.change(|machines| machines.remove(machine))
+        self.change(|machines| machines.remove(machine).is_some())
+    }
+
+    /// Calls `act` with the saved pins, which nobody changes until it returns.
+    pub fn during<T>(&self, act: impl FnOnce(&Saved) -> T) -> Result<T> {
+        let _lock = self.lock()?;
+        Ok(act(&self.load()?))
+    }
+
+    /// Held until the file is dropped.
+    fn lock(&self) -> Result<File> {
+        let locking = || format!("locking {}", self.shown());
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir).with_context(locking)?;
+        }
+        let lock = File::create(self.beside("lock")).with_context(locking)?;
+        lock.lock().with_context(locking)?;
+        Ok(lock)
     }
 
     /// Two commands at once both get their change in, and a crash leaves the
     /// old file or the new one.
-    fn change(&self, change: impl FnOnce(&mut BTreeSet<String>) -> bool) -> Result<bool> {
+    fn change(&self, change: impl FnOnce(&mut Saved) -> bool) -> Result<bool> {
         let saving = || format!("saving {}", self.shown());
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).with_context(saving)?;
-        }
-        let lock = File::create(self.beside("lock")).with_context(saving)?;
-        lock.lock().with_context(saving)?;
+        let _lock = self.lock()?;
 
         let mut machines = self.load()?;
         if !change(&mut machines) {
@@ -147,32 +169,32 @@ pub fn over_limit(
     }))
 }
 
-/// The tier of a region, or none when its VM stopped since it was listed.
+/// The tier of a region, or none when its VM stopped since its name was read.
 fn priority_of(
     control: &dyn VirtaxControl,
     region: &str,
 ) -> Result<Option<RegionPriority>, SysError> {
     match control.region_priority(region, None) {
         Ok(found) => Ok(Some(found.priority)),
-        Err(SysError::KernelFailure { .. }) => Ok(None),
+        Err(err) if err.is_gone() => Ok(None),
         Err(err) => Err(err),
     }
 }
 
 /// Pins `region`. One over the limit is refused, unless it is pinned already or
-/// `allow_over_limit` is set.
+/// `options` allow it.
 pub fn pin(
     control: &dyn VirtaxControl,
     region: &str,
-    allow_over_limit: bool,
-) -> Result<PriorityOutput> {
-    let now = execute_priority(control, region, PriorityArg::Query)?;
-    if now.priority != RegionPriority::Pinned && !allow_over_limit {
+    options: PinOptions,
+) -> Result<PriorityResult> {
+    let now = execute_priority(control, region, None)?;
+    if now.priority != RegionPriority::Pinned && !options.over_limit {
         if let Some(over) = over_limit(control, region)? {
             bail!("refusing to pin '{region}': {over}; raise keep, or pin it anyway with `awayctl pin --over-limit`");
         }
     }
-    execute_priority(control, region, PriorityArg::Pinned)
+    execute_priority(control, region, Some(RegionPriority::Pinned))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -199,28 +221,13 @@ pub struct SavedPin {
     pub state: PinState,
 }
 
-/// How a saved machine stands now.
-fn look(control: &dyn VirtaxControl, meta: &HeldMetadata, machine: &str) -> Result<PinState> {
-    let (region, _) = resolve_priority_target(machine, meta)?;
+/// How a saved machine stands now, given the region held.json has for it.
+fn look(control: &dyn VirtaxControl, region: String) -> Result<PinState> {
     Ok(match priority_of(control, &region)? {
         None => PinState::NotHere,
         Some(RegionPriority::Pinned) => PinState::Pinned { region },
         Some(_) => PinState::NotPinned { region },
     })
-}
-
-/// As `look`, and pins the machine when it is here without its pin.
-fn look_and_pin(
-    control: &dyn VirtaxControl,
-    meta: &HeldMetadata,
-    machine: &str,
-) -> Result<PinState> {
-    let state = look(control, meta, machine)?;
-    let PinState::NotPinned { region } = state else {
-        return Ok(state);
-    };
-    pin(control, &region, false)?;
-    Ok(PinState::Pinned { region })
 }
 
 type Open<'a> = dyn FnMut() -> Result<Box<dyn VirtaxControl>> + 'a;
@@ -230,26 +237,25 @@ type Open<'a> = dyn FnMut() -> Result<Box<dyn VirtaxControl>> + 'a;
 fn for_each_saved(
     open: &mut Open<'_>,
     meta: &HeldMetadata,
-    saved: &BTreeSet<String>,
-    state_of: fn(&dyn VirtaxControl, &HeldMetadata, &str) -> Result<PinState>,
+    saved: &Saved,
+    state_of: impl Fn(&dyn VirtaxControl, String, PinOptions) -> Result<PinState>,
 ) -> Vec<SavedPin> {
     let mut control = None;
-    let mut ask = |machine: &str| {
-        let has_memory = |held: &MachineHeldMeta| !held.regions.is_empty();
-        if !meta.machines.get(machine).is_some_and(has_memory) {
+    let mut ask = |machine: &str, options: PinOptions| {
+        let Some(region) = locate(machine, meta)? else {
             return Ok(PinState::NotHere);
-        }
+        };
         let control = match &control {
             Some(control) => control,
             None => control.insert(open()?),
         };
-        state_of(control.as_ref(), meta, machine)
+        state_of(control.as_ref(), region, options)
     };
     saved
         .iter()
-        .map(|machine| SavedPin {
+        .map(|(machine, options)| SavedPin {
             machine_id: machine.clone(),
-            state: ask(machine).unwrap_or_else(|err| PinState::Failed {
+            state: ask(machine, *options).unwrap_or_else(|err: anyhow::Error| PinState::Failed {
                 reason: format!("{err:#}"),
             }),
         })
@@ -257,38 +263,52 @@ fn for_each_saved(
 }
 
 /// How every saved machine stands, with nothing changed.
-pub fn saved_pins(
-    open: &mut Open<'_>,
-    meta: &HeldMetadata,
-    saved: &BTreeSet<String>,
-) -> Vec<SavedPin> {
-    for_each_saved(open, meta, saved, look)
+pub fn saved_pins(open: &mut Open<'_>, meta: &HeldMetadata, saved: &Saved) -> Vec<SavedPin> {
+    for_each_saved(open, meta, saved, |control, region, _| {
+        look(control, region)
+    })
 }
 
-/// Pins every saved machine that is on this host without its pin.
-pub fn repin(open: &mut Open<'_>, meta: &HeldMetadata, saved: &BTreeSet<String>) -> Vec<SavedPin> {
-    for_each_saved(open, meta, saved, look_and_pin)
+/// Pins every saved machine that is on this host without its pin. The store stays
+/// locked meanwhile, so that a pin taken back is not set again by a pass that had
+/// read it before.
+pub fn repin(open: &mut Open<'_>, meta: &HeldMetadata, store: &PinStore) -> Result<Vec<SavedPin>> {
+    store.during(|saved| {
+        for_each_saved(open, meta, saved, |control, region, options| {
+            let state = look(control, region)?;
+            let PinState::NotPinned { region } = state else {
+                return Ok(state);
+            };
+            pin(control, &region, options)?;
+            Ok(PinState::Pinned { region })
+        })
+    })
 }
+
+/// What a pass of `repin_until_stopped` found, or why there was none.
+pub type Pass = Result<Vec<SavedPin>, String>;
 
 /// Repins every `interval` until `running` is cleared, and reports a pass when
 /// it ends otherwise than the one before.
 ///
 /// `held` and the store are read anew each time, so that a machine saved or
-/// started meanwhile is found.
+/// started meanwhile is found. A file that cannot be read now may be read later.
 pub fn repin_until_stopped(
     open: &mut Open<'_>,
-    held: &mut dyn FnMut() -> HeldMetadata,
+    held: &mut dyn FnMut() -> Result<HeldMetadata>,
     store: &PinStore,
     interval: Duration,
     running: &AtomicBool,
-    report: &mut dyn FnMut(&[SavedPin]) -> Result<()>,
+    report: &mut dyn FnMut(&Pass) -> Result<()>,
 ) -> Result<()> {
     let mut before = None;
     while running.load(Ordering::SeqCst) {
-        let pins = repin(open, &held(), &store.load()?);
-        if before.as_ref() != Some(&pins) {
-            report(&pins)?;
-            before = Some(pins);
+        let pass: Pass = held()
+            .and_then(|meta| repin(open, &meta, store))
+            .map_err(|err| format!("{err:#}"));
+        if before.as_ref() != Some(&pass) {
+            report(&pass)?;
+            before = Some(pass);
         }
         rest(interval, running);
     }
@@ -341,8 +361,12 @@ mod tests {
         parse_held_json(&format!("{{{}}}", entries.join(",")), "held.json").unwrap()
     }
 
-    fn saved(machines: &[&str]) -> BTreeSet<String> {
-        machines.iter().map(|machine| machine.to_string()).collect()
+    const WITHIN: PinOptions = PinOptions { over_limit: false };
+    const OVER: PinOptions = PinOptions { over_limit: true };
+
+    fn saved(machines: &[&str]) -> Saved {
+        let entry = |machine: &&str| (machine.to_string(), WITHIN);
+        machines.iter().map(entry).collect()
     }
 
     fn store(name: &str) -> PinStore {
@@ -359,9 +383,9 @@ mod tests {
     fn the_store_keeps_what_was_added_and_forgets_what_was_removed() {
         let store = store("round-trip");
         assert!(store.load().unwrap().is_empty());
-        assert!(store.add("mch_b").unwrap());
-        assert!(store.add("mch_a").unwrap());
-        assert!(!store.add("mch_a").unwrap());
+        store.add("mch_b", WITHIN).unwrap();
+        store.add("mch_a", OVER).unwrap();
+        store.add("mch_a", WITHIN).unwrap();
         assert_eq!(store.load().unwrap(), saved(&["mch_a", "mch_b"]));
         assert!(store.remove("mch_b").unwrap());
         assert!(!store.remove("mch_b").unwrap());
@@ -371,10 +395,10 @@ mod tests {
     #[test]
     fn a_broken_store_is_an_error_and_is_left_as_it_is() {
         let store = store("broken");
-        store.add("mch_a").unwrap();
+        store.add("mch_a", WITHIN).unwrap();
         fs::write(&store.path, "{\"machines\": [\"mch_a\"").unwrap();
         assert!(store.load().is_err());
-        assert!(store.add("mch_b").is_err());
+        assert!(store.add("mch_b", WITHIN).is_err());
         assert_eq!(
             fs::read_to_string(&store.path).unwrap(),
             "{\"machines\": [\"mch_a\""
@@ -387,7 +411,7 @@ mod tests {
         std::thread::scope(|scope| {
             for n in 0..16 {
                 let store = &store;
-                scope.spawn(move || store.add(&format!("mch_{n}")).unwrap());
+                scope.spawn(move || store.add(&format!("mch_{n}"), WITHIN).unwrap());
             }
         });
         assert_eq!(store.load().unwrap().len(), 16);
@@ -428,11 +452,13 @@ mod tests {
     #[test]
     fn a_saved_machine_is_pinned_again_on_the_region_it_came_back_with() {
         let control = host(Some(10 * GIB), &[("region-2", GIB), ("region-9", GIB)]);
-        let shared = control.clone();
         let meta = held(&[("mch_a", "region-2"), ("mch_other", "region-9")]);
-        let mut open = || Ok(Box::new(shared.clone()) as Box<dyn VirtaxControl>);
+        let mut open = || Ok(Box::new(control.clone()) as Box<dyn VirtaxControl>);
 
-        let wanted = saved(&["mch_a", "mch_stopped"]);
+        let store = store("came-back");
+        store.add("mch_a", WITHIN).unwrap();
+        store.add("mch_stopped", WITHIN).unwrap();
+        let wanted = store.load().unwrap();
         let region = "region-2".to_string();
         assert_eq!(
             states(saved_pins(&mut open, &meta, &wanted)),
@@ -444,8 +470,10 @@ mod tests {
             ]
         );
 
-        let pinned = look_and_pin(&control, &meta, "mch_a").unwrap();
-        assert_eq!(pinned, PinState::Pinned { region });
+        assert_eq!(
+            states(repin(&mut open, &meta, &store).unwrap()),
+            [PinState::Pinned { region }, PinState::NotHere]
+        );
         let tier = |name: &str| priority_of(&control, name).unwrap();
         assert_eq!(tier("region-2"), Some(RegionPriority::Pinned));
         assert_eq!(tier("region-9"), Some(RegionPriority::Normal));
@@ -454,18 +482,18 @@ mod tests {
     #[test]
     fn pin_refuses_what_is_over_the_limit_until_told_otherwise() {
         let control = host(Some(GIB), &[("a", GIB)]);
-        let refused = pin(&control, "a", false).unwrap_err().to_string();
+        let refused = pin(&control, "a", WITHIN).unwrap_err().to_string();
         assert!(refused.contains("--over-limit"), "{refused}");
         assert_eq!(
             priority_of(&control, "a").unwrap(),
             Some(RegionPriority::Normal)
         );
         assert_eq!(
-            pin(&control, "a", true).unwrap().priority,
+            pin(&control, "a", OVER).unwrap().priority,
             RegionPriority::Pinned
         );
         // Pinned already, it can be asked for again.
-        assert!(pin(&control, "a", false).is_ok());
+        assert!(pin(&control, "a", WITHIN).is_ok());
     }
 
     #[test]
@@ -473,10 +501,19 @@ mod tests {
         let control = host(Some(GIB), &[("region-1", GIB)]);
         let meta = held(&[("mch_a", "region-1")]);
         let mut open = || Ok(Box::new(control.clone()) as Box<dyn VirtaxControl>);
-        let pins = states(repin(&mut open, &meta, &saved(&["mch_a"])));
+        let store = store("limit");
+        store.add("mch_a", WITHIN).unwrap();
+        let pins = states(repin(&mut open, &meta, &store).unwrap());
         assert!(
             matches!(&pins[..], [PinState::Failed { reason }] if reason.contains("of keep")),
             "{pins:?}"
+        );
+        // Unless it was saved with leave to go over it.
+        store.add("mch_a", OVER).unwrap();
+        let region = "region-1".to_string();
+        assert_eq!(
+            states(repin(&mut open, &meta, &store).unwrap()),
+            [PinState::Pinned { region }]
         );
     }
 
@@ -484,8 +521,10 @@ mod tests {
     fn a_host_without_saved_machines_never_opens_the_device() {
         let mut open = || -> Result<Box<dyn VirtaxControl>> { panic!("opened") };
         let meta = held(&[("mch_other", "region-9")]);
+        let store = store("never-opens");
+        store.add("mch_a", WITHIN).unwrap();
         assert_eq!(
-            states(repin(&mut open, &meta, &saved(&["mch_a"]))),
+            states(repin(&mut open, &meta, &store).unwrap()),
             [PinState::NotHere]
         );
     }
@@ -493,7 +532,7 @@ mod tests {
     #[test]
     fn repin_waits_out_a_module_that_is_missing_and_reports_only_changes() {
         let store = store("watch");
-        store.add("mch_a").unwrap();
+        store.add("mch_a", WITHIN).unwrap();
         let running = AtomicBool::new(true);
         let control = host(Some(10 * GIB), &[("region-1", GIB)]);
         let mut opened = 0;
@@ -510,12 +549,12 @@ mod tests {
         let mut reports = Vec::new();
         repin_until_stopped(
             &mut open,
-            &mut || held(&[("mch_a", "region-1")]),
+            &mut || Ok(held(&[("mch_a", "region-1")])),
             &store,
             Duration::from_millis(1),
             &running,
             &mut |pins| {
-                reports.push(states(pins.to_vec()));
+                reports.push(states(pins.clone().unwrap()));
                 Ok(())
             },
         )

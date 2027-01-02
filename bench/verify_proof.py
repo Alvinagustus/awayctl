@@ -23,6 +23,7 @@ import math
 import re
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 
 SYMMETRIC_PRESSURE_MIN_BYTES = 536870912  # 512 MiB
@@ -185,6 +186,19 @@ def verify_proof_json(path: Path) -> tuple[list[str], str]:
         "proof_3 events length must match event_count",
     )
 
+    # The counts and byte totals above, from the events themselves.
+    events = p3.get("events") or []
+    actions = Counter(e["action"] for e in events)
+    for name, told in (("tighten", tighten), ("relax", relax), ("cooldown", cooldown)):
+        check(errors, actions[name] == told, f"proof_3.{name}_count is {told}, its events say {actions[name]}")
+    steps = [i for i, e in enumerate(events) if e["action"] == "tighten"]
+    if steps:
+        before, after = events[: steps[0] + 1], events[steps[0] :]
+        drop = max(e["in_memory_bytes"] for e in before) - min(e["in_memory_bytes"] for e in after)
+        evicted = max(e["put_away_bytes"] for e in after) - min(e["put_away_bytes"] for e in before)
+        check(errors, drop == p3.get("in_memory_drop_during_tighten_bytes"), f"proof_3 in_memory drop is {drop} B in its events")
+        check(errors, evicted == p3.get("evicted_during_tighten_bytes"), f"proof_3 evicted is {evicted} B in its events")
+
     # Cleanup
     check(errors, cleanup.get("restore_exit_code") == 0, "cleanup.restore_exit_code must be 0")
     check(errors, cleanup.get("audit_exit_code") == 0, "cleanup.audit_exit_code must be 0")
@@ -280,7 +294,7 @@ def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
     detail = (
         f"ver={d.get('virtax_version')}, order={d.get('order')}, "
         f"p99={stock_p99:.2f}->{patched_p99:.2f}us ({ratio:.1f}x), "
-        f"vma_away=0B, bulk={ppp:.2f} pg/pass"
+        f"vma_away={patched['vm_a']['away_bytes_peak_pressure']}B, bulk={ppp:.2f} pg/pass"
     )
     return errors, detail, d
 
@@ -467,7 +481,7 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
     """The arm that ran `awayctl guard` on the stock module, recomputed from its raw runs."""
     errors: list[str] = []
     pairs = d.get("pairs") or []
-    p99, ratios, most_away, cpu = [], [], [], []
+    p99, ratios, most_away, cpu, away = [], [], [], [], []
     for index, pair in enumerate(pairs, start=1):
         guard = pair.get("guard") or {}
         if not guard:
@@ -487,6 +501,7 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
             abs(guard["host_mid"]["in_memory"] - d["keep_bytes"]) <= d["keep_bytes"] * 0.05,
             f"pair {index}: the guard host's memory is not near keep",
         )
+        away.append(int(vm_a["away_bytes_peak_pressure"]))
         own = float(vm_a["latency_under_pressure"]["p99_us"])
         p99.append(own)
         ratios.append(float(pair["stock"]["vm_a"]["latency_under_pressure"]["p99_us"]) / own)
@@ -504,7 +519,7 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
             check(errors, approx_eq(told.get(name, -1), value), f"summary {key}.{name} mismatch")
     detail = (
         f"p99={statistics.median(p99):.2f}us, {statistics.median(ratios):.1f}x below stock, "
-        f"vma_away=0B, cpu={statistics.median(cpu):.0f}% of one"
+        f"vma_away={max(away)}B, cpu={statistics.median(cpu):.0f}% of one"
     )
     return errors, detail
 

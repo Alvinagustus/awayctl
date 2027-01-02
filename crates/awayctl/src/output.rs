@@ -1,7 +1,7 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use awayctl_sys::{AwayStats, HostHeld, PriorityResult, RegionPriority};
+use awayctl_sys::{AwayStats, HostHeld, PriorityResult};
 use serde::Serialize;
 
 use crate::attribution::{AttributionReport, Reconciliation};
@@ -55,25 +55,6 @@ pub struct KeepOutput {
     pub room_bytes: u64,
     pub latency_us: u64,
     pub ephemeral: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PriorityOutput {
-    pub region: String,
-    pub priority: RegionPriority,
-    pub previous: RegionPriority,
-    pub queried: bool,
-}
-
-impl From<PriorityResult> for PriorityOutput {
-    fn from(res: PriorityResult) -> Self {
-        Self {
-            region: res.region,
-            priority: res.priority,
-            previous: res.previous,
-            queried: res.queried,
-        }
-    }
 }
 
 /// Writes one line of output. A reader that went away, as in
@@ -426,7 +407,7 @@ fn put_away_setting(file: &str, size_bytes: Option<u64>, keep_bytes: u64) -> Str
     )
 }
 
-pub fn print_priority_human(res: &PriorityOutput) {
+pub fn print_priority_human(res: &PriorityResult) {
     if res.queried {
         outln!(
             "Region '{}' eviction priority: {} (code {})",
@@ -444,7 +425,7 @@ pub fn print_priority_human(res: &PriorityOutput) {
     }
 }
 
-pub fn print_saved_pins_human(pins: &[SavedPin]) {
+pub fn print_saved_pins_human(pins: &Vec<SavedPin>) {
     if pins.is_empty() {
         outln!("no saved pins");
     }

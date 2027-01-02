@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,6 +9,13 @@ pub const DEFAULT_HELD_JSON_PATH: &str = "/var/lib/virtax/worker/held.json";
 
 #[derive(Debug, Error)]
 pub enum MetadataError {
+    #[error("failed to read held.json '{path}': {source}")]
+    Read {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("failed to parse held.json '{path}': {source}")]
     Parse {
         path: String,
@@ -72,6 +79,17 @@ impl HeldMetadata {
     pub fn is_empty(&self) -> bool {
         self.machines.is_empty()
     }
+
+    /// The regions of a machine: none when it is stopped, hibernated or elsewhere.
+    pub fn regions_of(&self, machine: &str) -> Vec<&str> {
+        self.machines
+            .get(machine)
+            .into_iter()
+            .flat_map(|held| &held.regions)
+            .map(|region| region.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
 }
 
 /// Build the canonical deduplicated layer stack (`own` + `under[]`) for a kernel region.
@@ -115,26 +133,62 @@ pub fn parse_held_json(json_str: &str, path_hint: &str) -> Result<HeldMetadata, 
     Ok(HeldMetadata::from_machines(machines))
 }
 
-/// Load `held.json` from disk. If the file does not exist, returns an empty map and a warning string.
+pub fn load_held_json(path: &Path) -> Result<HeldMetadata, MetadataError> {
+    let shown = path.display().to_string();
+    let content = fs::read_to_string(path).map_err(|source| MetadataError::Read {
+        path: shown.clone(),
+        source,
+    })?;
+    parse_held_json(&content, &shown)
+}
+
+/// As `load_held_json`, for a command that can do without: an empty map and a
+/// warning when it cannot be read.
 pub fn load_held_json_or_empty(path: &Path) -> (HeldMetadata, Option<String>) {
-    let path_str = path.display().to_string();
-    match fs::read_to_string(path) {
-        Ok(content) => match parse_held_json(&content, &path_str) {
-            Ok(meta) => (meta, None),
-            Err(err) => (HeldMetadata::default(), Some(err.to_string())),
-        },
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (
-            HeldMetadata::default(),
-            Some(format!(
-                "held.json not found at {path_str}; displaying regions as unmapped"
-            )),
-        ),
+    match load_held_json(path) {
+        Ok(meta) => (meta, None),
         Err(err) => (
             HeldMetadata::default(),
-            Some(format!(
-                "unable to read held.json at {path_str} ({err}); displaying regions as unmapped"
-            )),
+            Some(format!("{err}; regions are taken as unmapped")),
         ),
+    }
+}
+
+/// held.json for a command that reads it over and over. When it cannot be read
+/// any more, what it said last still holds: taken as empty, every VM on the host
+/// would seem to have stopped.
+pub struct HeldReader {
+    path: PathBuf,
+    last: Option<HeldMetadata>,
+    warned: bool,
+}
+
+impl HeldReader {
+    pub fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            last: None,
+            warned: false,
+        }
+    }
+
+    /// Fails only while the file was never read.
+    pub fn read(&mut self) -> Result<HeldMetadata, MetadataError> {
+        match (load_held_json(&self.path), &self.last) {
+            (Ok(meta), _) => {
+                self.last = Some(meta.clone());
+                self.warned = false;
+                Ok(meta)
+            }
+            (Err(err), None) => Err(err),
+            (Err(err), Some(last)) => {
+                if !self.warned {
+                    eprintln!("warning: {err}; going on with what it said before");
+                    self.warned = true;
+                }
+                Ok(last.clone())
+            }
+        }
     }
 }
 
@@ -181,6 +235,21 @@ mod tests {
         assert_eq!(mch_b, "mch_beta");
         assert_eq!(meta_b.under, vec!["lay_base_01"]);
         assert!(parsed.lookup_region("missing").is_none());
+    }
+
+    #[test]
+    fn a_reader_fails_at_first_and_later_keeps_what_it_read() {
+        let path = std::env::temp_dir().join(format!("awayctl-held-{}.json", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let mut reader = HeldReader::new(&path);
+        assert!(reader.read().is_err());
+        fs::write(&path, r#"{"mch_a": {"regions": [{"name": "region-1"}]}}"#).unwrap();
+        assert_eq!(reader.read().unwrap().regions_of("mch_a"), ["region-1"]);
+        fs::write(&path, "{").unwrap();
+        assert_eq!(reader.read().unwrap().regions_of("mch_a"), ["region-1"]);
+        fs::write(&path, "{}").unwrap();
+        assert!(reader.read().unwrap().regions_of("mch_a").is_empty());
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

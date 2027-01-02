@@ -9,6 +9,7 @@ members = [
 edition = "2021"
 version = "0.1.0"
 license = "MIT"
+rust-version = "1.89" # File::lock
 
 [workspace.dependencies]
 anyhow = "1"

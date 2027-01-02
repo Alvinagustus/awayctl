@@ -124,21 +124,9 @@ fn region_priority_rejects_invalid_u32_and_string_values() {
         assert!(
             matches!(
                 RegionPriority::from_u32(bad),
-                Err(SysError::KernelFailure {
-                    op: "REGION_PRIORITY",
-                    code
-                }) if code == bad
+                Err(SysError::UnknownTier { raw }) if raw == bad
             ),
-            "expected KernelFailure for raw priority {bad}"
-        );
-    }
-
-    for bad_str in [
-        "", "   ", "-1", "4", "99", "pin", "urgent", "query", "bulk\0",
-    ] {
-        assert!(
-            bad_str.parse::<RegionPriority>().is_err(),
-            "expected parse error for '{bad_str}'"
+            "expected UnknownTier for raw priority {bad}"
         );
     }
 }

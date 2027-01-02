@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::{
     encode_name, AwayStats, HostHeld, LayerHolds, ListedRegion, PriorityResult, PutAwayResult,
@@ -19,7 +20,8 @@ pub struct MockControl {
     /// When `None`, `away_stats()` returns `SysError::Unsupported` to simulate stock ABI v2.
     pub away_stats: Option<AwayStats>,
     /// Live region priorities for offline tests; defaults to `RegionPriority::Normal` for known regions.
-    pub region_priorities: RefCell<BTreeMap<String, RegionPriority>>,
+    /// Clones of a mock share them, as two handles on one device do.
+    pub region_priorities: Rc<RefCell<BTreeMap<String, RegionPriority>>>,
     /// When `true`, `region_priority()` returns `SysError::Unsupported` to simulate stock ABI v2.
     pub priority_unsupported: bool,
 }

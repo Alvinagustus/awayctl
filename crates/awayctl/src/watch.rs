@@ -635,8 +635,13 @@ fn watch_until_stopped(
         let _ = logger.flush();
     }
 
-    loop_result?;
-    restore_result
+    match (loop_result, restore_result) {
+        (Err(err), Err(restore)) => {
+            Err(err.context(format!("keep was not put back either: {restore:#}")))
+        }
+        (Err(err), Ok(())) | (Ok(()), Err(err)) => Err(err),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -1084,6 +1089,78 @@ mod tests {
             ],
             "the ceiling set at startup is undone, back to no limit"
         );
+    }
+
+    /// Takes the output, and ends the watch after so many lines.
+    struct StopAfter<'a> {
+        lines: Vec<serde_json::Value>,
+        most: usize,
+        running: &'a AtomicBool,
+    }
+
+    impl Write for StopAfter<'_> {
+        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+            if let Ok(line) = serde_json::from_slice(text) {
+                self.lines.push(line);
+            }
+            if self.lines.len() == self.most {
+                self.running.store(false, Ordering::SeqCst);
+            }
+            Ok(text.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_dry_run_goes_on_from_its_own_keep_and_changes_nothing() {
+        const MIB: u64 = 1024 * 1024;
+        let psi_path =
+            std::env::temp_dir().join(format!("awayctl_psi_dry_run_{}", std::process::id()));
+        let high = "avg10=20.00 avg60=0.00 avg300=0.00 total=0";
+        std::fs::write(&psi_path, format!("some {high}\nfull {high}\n")).unwrap();
+        // The kernel goes on saying 512 MiB, because nothing is written to it.
+        let control = awayctl_sys::MockControl {
+            held: held(1024 * MIB),
+            away_stats: Some(awayctl_sys::AwayStats {
+                keep_bytes: Some(512 * MIB),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut cfg = base_config();
+        cfg.dry_run = true;
+        cfg.interval = Duration::from_millis(2);
+        cfg.cooldown = Duration::ZERO;
+        let running = AtomicBool::new(true);
+        let mut out = StopAfter {
+            lines: Vec::new(),
+            most: 3,
+            running: &running,
+        };
+        watch_until_stopped(
+            &control,
+            "/away/memory",
+            512 * MIB,
+            false,
+            None,
+            &psi_path,
+            None,
+            true,
+            WatchController::new(cfg).unwrap(),
+            &running,
+            &mut out,
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&psi_path);
+        let keeps: Vec<_> = out
+            .lines
+            .iter()
+            .map(|line| &line["new_keep_bytes"])
+            .collect();
+        assert_eq!(keeps, [384 * MIB, 256 * MIB, 128 * MIB]);
+        assert!(control.with_put_away_calls().is_empty());
     }
 
     #[test]
