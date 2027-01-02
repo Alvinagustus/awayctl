@@ -29,6 +29,17 @@ pub fn most_held_under(keep_bytes: u64) -> u64 {
     (u128::from(keep_bytes) * u128::from(MOST_OF_KEEP_PERCENT) / 100) as u64
 }
 
+/// An error with its causes, each told once: many name their cause themselves.
+pub fn explain(err: &anyhow::Error) -> String {
+    let mut text = err.to_string();
+    for cause in err.chain().skip(1).map(|cause| cause.to_string()) {
+        if !text.ends_with(&cause) {
+            text = format!("{text}: {cause}");
+        }
+    }
+    text
+}
+
 /// Resolve the active backing file path from `--backing-file` or `worker.toml`.
 /// Refuses an empty path unless `allow_disable` is true.
 pub fn resolve_backing_file(
@@ -205,6 +216,18 @@ mod tests {
     use super::*;
     use awayctl_sys::{HostHeld, MockControl};
     use std::fs;
+
+    #[test]
+    fn an_error_that_names_its_cause_does_not_name_it_twice() {
+        let missing = crate::metadata::load_held_json(Path::new("/nonexistent/held.json"));
+        let err = anyhow::Error::from(missing.unwrap_err()).context("reading the host");
+        let text = explain(&err);
+        assert!(
+            text.starts_with("reading the host: failed to read held.json"),
+            "{text}"
+        );
+        assert_eq!(text.matches("os error").count(), 1, "{text}");
+    }
 
     #[test]
     fn resolve_backing_file_reads_worker_toml_and_warns_on_override() {

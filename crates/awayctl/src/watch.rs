@@ -85,8 +85,8 @@ impl WatchConfig {
                 self.psi_high
             );
         }
-        if self.psi_low < 0.0 || self.psi_high < 0.0 {
-            bail!("PSI thresholds must be non-negative");
+        if self.psi_low < 0.0 || self.psi_high > 100.0 {
+            bail!("PSI thresholds are percentages, from 0 to 100");
         }
         if let Some(thrash) = self.thrash_high {
             if !thrash.is_finite() || thrash <= 0.0 {

@@ -23,7 +23,7 @@ use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
 use awayctl::stop::running_until_signalled;
 use awayctl::watch::{resolve_initial_keep, resolve_restore_keep, run_watch, WatchConfig};
 use awayctl::{
-    execute_keep, execute_priority, locate, resolve_backing_file, resolve_live_keep,
+    execute_keep, execute_priority, explain, locate, resolve_backing_file, resolve_live_keep,
     resolve_priority_target, KeepSource,
 };
 use awayctl_sys::{DeviceControl, DeviceMemory, RegionPriority, VirtaxControl};
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err:#}");
+            eprintln!("error: {}", explain(&err));
             ExitCode::from(1)
         }
     }
@@ -215,7 +215,11 @@ fn run_unpin_command(args: UnpinArgs) -> Result<ExitCode> {
     if PinStore::new(&args.pins_file).remove(machine)? {
         eprintln!("forgot the saved pin of '{machine}'");
         if locate(machine, &meta)?.is_none() {
-            return Ok(ExitCode::SUCCESS);
+            let gone = SavedPin {
+                machine_id: machine.to_string(),
+                state: PinState::NotHere,
+            };
+            return show(args.json, &gone, |_| {});
         }
     }
     let region = resolve_region(&args.region, &meta, args.json)?;

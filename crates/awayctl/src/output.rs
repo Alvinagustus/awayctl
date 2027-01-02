@@ -67,10 +67,14 @@ fn write_line(out: &mut impl Write, line: fmt::Arguments<'_>) -> io::Result<()> 
     }
 }
 
-/// `println!`, except that a closed pipe does not panic.
+/// `println!`, except that a closed pipe is fine and any other failure, such as
+/// a full disk, ends the command with an error and not with a panic.
 macro_rules! outln {
     ($($arg:tt)*) => {
-        write_line(&mut io::stdout(), format_args!($($arg)*)).expect("failed printing to stdout")
+        if let Err(err) = write_line(&mut io::stdout(), format_args!($($arg)*)) {
+            eprintln!("error: failed to write to stdout: {err}");
+            std::process::exit(1);
+        }
     };
 }
 

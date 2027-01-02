@@ -256,7 +256,7 @@ pub struct GuardArgs {
     pub keep: Option<String>,
 
     /// Seconds between two reports
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(..=86_400))]
     pub report: u64,
 
     #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]
@@ -311,11 +311,11 @@ pub struct WatchArgs {
     pub min_room: String,
 
     /// Cooldown seconds between keep updates
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(..=86_400))]
     pub cooldown: u64,
 
     /// Poll interval in seconds
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=86_400))]
     pub interval: u64,
 
     #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]

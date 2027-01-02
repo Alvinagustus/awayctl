@@ -9,7 +9,12 @@ set -euo pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 export VIRTAX_API="${VIRTAX_API:-$(ip route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')}"
-export VIRTAX_API_KEY="${VIRTAX_API_KEY:-$(cat "$HOME/virtax-one/.virtax-state/api-key")}"
+KEY_FILE="$HOME/virtax-one/.virtax-state/api-key"
+if [[ -z "${VIRTAX_API_KEY:-}" && ! -f "$KEY_FILE" ]]; then
+  echo "error: VIRTAX_API_KEY is unset and $KEY_FILE not found" >&2
+  exit 1
+fi
+export VIRTAX_API_KEY="${VIRTAX_API_KEY:-$(cat "$KEY_FILE")}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATCHED_KO="$(realpath "${PATCHED_KO:?set PATCHED_KO to the patched virtax_host.ko}")"

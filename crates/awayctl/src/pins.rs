@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::bytes::format_bytes;
 use crate::metadata::HeldMetadata;
 use crate::stop::rest;
-use crate::{execute_priority, locate, most_held_under, MOST_OF_KEEP_PERCENT};
+use crate::{execute_priority, explain, locate, most_held_under, MOST_OF_KEEP_PERCENT};
 
 pub const DEFAULT_PINS_PATH: &str = "/var/lib/awayctl/pins.json";
 
@@ -256,7 +256,7 @@ fn for_each_saved(
         .map(|(machine, options)| SavedPin {
             machine_id: machine.clone(),
             state: ask(machine, *options).unwrap_or_else(|err: anyhow::Error| PinState::Failed {
-                reason: format!("{err:#}"),
+                reason: explain(&err),
             }),
         })
         .collect()
@@ -305,7 +305,7 @@ pub fn repin_until_stopped(
     while running.load(Ordering::SeqCst) {
         let pass: Pass = held()
             .and_then(|meta| repin(open, &meta, store))
-            .map_err(|err| format!("{err:#}"));
+            .map_err(|err| explain(&err));
         if before.as_ref() != Some(&pass) {
             report(&pass)?;
             before = Some(pass);
@@ -369,10 +369,25 @@ mod tests {
         machines.iter().map(entry).collect()
     }
 
-    fn store(name: &str) -> PinStore {
+    /// A store in a directory of its own, which goes away with it.
+    struct TestStore(PinStore);
+
+    impl std::ops::Deref for TestStore {
+        type Target = PinStore;
+        fn deref(&self) -> &PinStore {
+            &self.0
+        }
+    }
+
+    impl Drop for TestStore {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.path.parent().unwrap());
+        }
+    }
+
+    fn store(name: &str) -> TestStore {
         let dir = std::env::temp_dir().join(format!("awayctl-pins-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        PinStore::new(&dir.join("pins.json"))
+        TestStore(PinStore::new(&dir.join("pins.json")))
     }
 
     fn states(pins: Vec<SavedPin>) -> Vec<PinState> {

@@ -126,7 +126,7 @@ mch_b7ab3a0d828... region-13   <i class="a">pinned</i>   95.98 MiB         0 B</
     <div>
       <h2>Run it on your worker</h2>
       <p>You need a Linux x86-64 Virtax worker with <code>put_away</code> set up, root, and Rust. The commands that need no patch work right away.</p>
-      <p>The <a href="https://github.com/Alvinagustus/awayctl/blob/main/patches/README.md">kernel patch</a> is for Virtax v0.1.30. It is a prototype: a pin is lost when the worker restarts, and Virtax does not count pinned memory when it places VMs.</p>
+      <p>The <a href="https://github.com/Alvinagustus/awayctl/blob/main/patches/README.md">kernel patch</a> is for Virtax v0.1.30. It is a prototype: it has to be moved to each new Virtax release, and Virtax does not count pinned memory when it places VMs.</p>
     </div>
     <div class="copy"><button id="copy">Copy</button><pre id="commandsToCopy" tabindex="0">git clone https://github.com/Alvinagustus/awayctl.git
 cd awayctl

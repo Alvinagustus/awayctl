@@ -12,6 +12,7 @@ Verifies:
   - results/proof_ab_equal_ram_worker_0.1.21.json
   - results/kernel_tests.log
   - results/kasan_lockdep.log
+  - results/virtax_suite.log
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ EXPECTED_ASSERTION_KEYS = (
     "stock_keep_source_config",
     "dmesg_clean",
 )
+VIRTAX_COMMIT = "ffa62d95155b3dc170f036f0379750c07e4de904"  # v0.1.30
 PATCH_PATH = Path(__file__).resolve().parent.parent / "patches" / "0001-tiered-eviction-and-away-stats.patch"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -73,6 +75,13 @@ def load_json(path: Path) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{path} root must be a JSON object")
     return data
+
+
+def check_arm(errors: list[str], where: str, arm: dict) -> None:
+    """The peak of each VM is that of the two samples it was taken from."""
+    for vm in ("vm_a", "vm_b"):
+        samples = [int(arm[vm][when]["away_bytes"]) for when in ("pre_probe", "post_probe")]
+        check(errors, arm[vm]["away_bytes_peak_pressure"] == max(samples), f"{where} {vm}: the peak is not that of its samples {samples}")
 
 
 def compute_pair_assertions(stock: dict, patched: dict, dmesg_clean: bool) -> dict[str, bool]:
@@ -125,6 +134,9 @@ def verify_proof_json(path: Path) -> tuple[list[str], str]:
         (p1.get("heartbeats") or {}).get("heartbeats_advanced") is True,
         "proof_1.heartbeats.heartbeats_advanced must be true",
     )
+    beats = p1.get("heartbeats") or {}
+    for vm in ("hot_1", "hot_2"):
+        check(errors, int(beats.get(f"{vm}_after", -1)) > int(beats.get(f"{vm}_before", 0)), f"proof_1 {vm} made no heartbeat")
     lats = [int(x) for x in (p1.get("all_latencies_us") or [])]
     check(errors, len(lats) >= 1, "proof_1.all_latencies_us must be non-empty")
     if lats:
@@ -135,6 +147,7 @@ def verify_proof_json(path: Path) -> tuple[list[str], str]:
             approx_eq(float(statistics.median(lats)), float(p1.get("median_latency_us", -1)), 0.5),
             "proof_1.median_latency_us mismatch",
         )
+        check(errors, p1.get("uncontended_latency_us") == lats[0], "proof_1.uncontended_latency_us is not the first latency")
         check(errors, max(lats) < 10000, f"proof_1 max latency {max(lats)} us >= 10000 us")
     check(
         errors,
@@ -216,10 +229,10 @@ def verify_proof_json(path: Path) -> tuple[list[str], str]:
     return errors, detail
 
 
-def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
+def verify_single_ab(path: Path) -> tuple[list[str], str]:
     errors: list[str] = []
     if not path.is_file():
-        return [f"missing file: {path}"], "MISSING", None
+        return [f"missing file: {path}"], "MISSING"
 
     d = load_json(path)
     stock = d.get("stock") or {}
@@ -236,6 +249,8 @@ def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
     check(errors, stock_sha != patched_sha, "stock_ko_sha256 and patched_ko_sha256 must differ")
 
     check_modules(errors, d)
+    for arm in (stock, patched):
+        check_arm(errors, str(arm.get("mode")), arm)
 
     recomputed = compute_pair_assertions(stock, patched, dmesg_clean)
     stored = d.get("assertions") or {}
@@ -296,7 +311,7 @@ def verify_single_ab(path: Path) -> tuple[list[str], str, dict | None]:
         f"p99={stock_p99:.2f}->{patched_p99:.2f}us ({ratio:.1f}x), "
         f"vma_away={patched['vm_a']['away_bytes_peak_pressure']}B, bulk={ppp:.2f} pg/pass"
     )
-    return errors, detail, d
+    return errors, detail
 
 
 def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tuple[list[str], str]:
@@ -320,6 +335,8 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     check_modules(errors, d)
 
     if single_doc is not None:
+        for arm in ("stock", "patched"):
+            check(errors, bool(pairs) and single_doc.get(arm) == pairs[0].get(arm), f"proof_ab_kernel.json {arm} is not that of pair 1")
         check(
             errors,
             single_doc.get("stock_ko_sha256") == stock_sha,
@@ -368,6 +385,10 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
         check(errors, order in ("stock_first", "patched_first"), f"{prefix}.order invalid: {order!r}")
         check(errors, pair.get("all_assertions_passed") is True, f"{prefix}.all_assertions_passed must be true")
         check(errors, dmesg_clean, f"{prefix}.dmesg_clean must be true")
+
+        for arm in ("stock", "guard", "patched"):
+            if arm in pair:
+                check_arm(errors, f"{prefix} {arm}", pair[arm])
 
         recomputed = compute_pair_assertions(stock, patched, dmesg_clean)
         stored = pair.get("assertions") or {}
@@ -477,11 +498,22 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     return errors, detail
 
 
+def check_summary(errors: list[str], summary: dict, key: str, values: list[float]) -> None:
+    told = summary.get(key) or {}
+    for name, value in (
+        ("median", statistics.median(values)),
+        ("min", min(values)),
+        ("max", max(values)),
+        ("p95", percentile(values, 95)),
+    ):
+        check(errors, approx_eq(told.get(name, -1), value), f"summary {key}.{name} mismatch")
+
+
 def verify_guard(d: dict) -> tuple[list[str], str]:
     """The arm that ran `awayctl guard` on the stock module, recomputed from its raw runs."""
     errors: list[str] = []
     pairs = d.get("pairs") or []
-    p99, ratios, most_away, cpu, away = [], [], [], [], []
+    p99, ratios, most_away, cpu, away, away_b, held, passes = ([] for _ in range(8))
     for index, pair in enumerate(pairs, start=1):
         guard = pair.get("guard") or {}
         if not guard:
@@ -506,6 +538,10 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
         p99.append(own)
         ratios.append(float(pair["stock"]["vm_a"]["latency_under_pressure"]["p99_us"]) / own)
         most_away.append(int(ran["most_away_bytes"]))
+        away_b.append(int(vm_b["away_bytes_peak_pressure"]))
+        held.append(int(guard["host_mid"]["in_memory"]))
+        passes.append(int(ran["mean_pass_us"]))
+        check(errors, all((pair.get("guard_assertions") or {"": False}).values()), f"pair {index}: a guard assertion is not true")
         cpu.append(100.0 * ran["cpu_ms"] / ran["elapsed_ms"])
     summary = d.get("summary") or {}
     for key, values in (
@@ -513,10 +549,12 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
         ("guard_p99_speedup_ratio", ratios),
         ("guard_most_away_between_passes_bytes", most_away),
         ("guard_cpu_percent_of_one", cpu),
+        ("guard_vma_away_bytes", away),
+        ("guard_vmb_away_bytes", away_b),
+        ("guard_host_in_memory_bytes", held),
+        ("guard_mean_pass_us", passes),
     ):
-        told = summary.get(key) or {}
-        for name, value in (("median", statistics.median(values)), ("min", min(values)), ("max", max(values))):
-            check(errors, approx_eq(told.get(name, -1), value), f"summary {key}.{name} mismatch")
+        check_summary(errors, summary, key, values)
     detail = (
         f"p99={statistics.median(p99):.2f}us, {statistics.median(ratios):.1f}x below stock, "
         f"vma_away={max(away)}B, cpu={statistics.median(cpu):.0f}% of one"
@@ -546,11 +584,14 @@ def verify_redis(d: dict) -> tuple[list[str], str]:
     for arm in ("stock", "guard", "patched"):
         rates = [float(p[arm]["vm_a"]["latency_under_pressure"]["requests_per_second"]) for p in d["pairs"]]
         medians[arm] = statistics.median(rates)
-        told = summary.get(f"{arm}_requests_per_second") or {}
-        for name, value in (("median", medians[arm]), ("min", min(rates)), ("max", max(rates))):
-            check(errors, approx_eq(told.get(name, -1), value), f"summary {arm}_requests_per_second.{name} mismatch")
+        check_summary(errors, summary, f"{arm}_requests_per_second", rates)
+    for index, pair in enumerate(d["pairs"], start=1):
+        stock, patched = (pair[arm]["vm_a"]["latency_under_pressure"]["requests_per_second"] for arm in ("stock", "patched"))
+        check(errors, patched > stock, f"pair {index}: the pinned Redis answered no faster ({patched}) than the stock one ({stock})")
     return errors, ", ".join(f"{arm}={rate:.0f} requests/s" for arm, rate in medians.items())
 
+
+MOST_UNPINNED_MS = 2000  # `repin --watch` looks every second
 
 # The events that give a VM another region, and with it another tier.
 LOSES_THE_PIN = {"restart_worker": False, "hibernate_and_wake": True, "stop_and_start": True, "reload_module": True}
@@ -568,6 +609,7 @@ def verify_repin(path: Path, patched_sha: str | None) -> tuple[list[str], str]:
     waits = []
     for service in (False, True):
         events = {e["event"]: e for e in d.get("events") or [] if e["service"] is service}
+        check(errors, len(d.get("events") or []) == 2 * len(LOSES_THE_PIN), "an event is missing or there twice")
         check(errors, events.keys() == LOSES_THE_PIN.keys(), f"service={service}: events are {sorted(events)}")
         for name, event in events.items():
             loses = LOSES_THE_PIN.get(name, False)
@@ -576,14 +618,23 @@ def verify_repin(path: Path, patched_sha: str | None) -> tuple[list[str], str]:
             tier = "normal" if loses and not service else "pinned"
             check(errors, event["tier_after"] == tier, f"{name}, service={service}: tier is {event['tier_after']}, not {tier}")
             if service:
-                check(errors, event["unpinned_at_most_ms"] is not None, f"{name}: never seen pinned")
-                waits.append(event["unpinned_at_most_ms"] or 0)
+                unpinned = event["unpinned_at_most_ms"]
+                check(errors, unpinned is not None and 0 <= unpinned <= MOST_UNPINNED_MS, f"{name}: without its pin for {unpinned} ms")
+                check(errors, event["looks"] > 50, f"{name}: looked at only {event['looks']} times")
+                waits.append(unpinned or 0)
     return errors, f"{len(waits)} events, unpinned for at most {max(waits, default=0)} ms"
+
+
+def verify_same_modules(d: dict, other: dict, other_name: str) -> tuple[list[str], str]:
+    errors: list[str] = []
+    for key in ("stock_ko_sha256", "patched_ko_sha256"):
+        check(errors, d.get(key) == other.get(key), f"{key} is not that of {other_name}")
+    return errors, f"the same two as {other_name}"
 
 
 def check_modules(errors: list[str], d: dict) -> None:
     """Both modules were built from one virtax commit, the patched one with the patch committed here."""
-    check(errors, re.fullmatch(r"[0-9a-f]{40}", str(d.get("virtax_commit"))) is not None, "virtax_commit is missing")
+    check(errors, d.get("virtax_commit") == VIRTAX_COMMIT, f"virtax_commit is {d.get('virtax_commit')}, not that of v0.1.30")
     # Line endings as the repository stores them, whatever a checkout made of them.
     patch = PATCH_PATH.read_bytes().replace(b"\r\n", b"\n")
     check(
@@ -591,6 +642,24 @@ def check_modules(errors: list[str], d: dict) -> None:
         d.get("patch_sha256") == hashlib.sha256(patch).hexdigest(),
         f"patch_sha256 is not that of {PATCH_PATH.name}: the proof is of another patch",
     )
+
+
+def verify_suite_log(path: Path) -> tuple[list[str], str]:
+    """Virtax's own tests end alike on both modules, and the totals are those of the list."""
+    errors: list[str] = []
+    text = path.read_text(encoding="utf-8")
+    both = re.findall(r"^ok ok \S+$", text, re.M)
+    added = re.findall(r"^ok \S+$", text, re.M)
+    check(errors, "FAILED" not in text and "?" not in text, "a test failed or has no result")
+    totals = {}
+    for module in ("stock", "patched"):
+        section = text.split(f"== {module}: module", 1)[1].split("\n==", 1)[0]
+        results = re.findall(r"test result: ok\. (\d+) passed; 0 failed;", section)
+        check(errors, len(results) == 2, f"{module}: not every run passed")
+        totals[module] = sum(map(int, results))
+    check(errors, totals["stock"] == len(both), f"stock passed {totals['stock']} tests, {len(both)} are listed")
+    check(errors, totals["patched"] == len(both) + len(added), f"patched passed {totals['patched']}, {len(both)} + {len(added)} are listed")
+    return errors, f"{len(both)} tests alike on both modules, {len(added)} of the patch"
 
 
 def verify_kernel_tests_log(path: Path, tests: list[str]) -> tuple[list[str], str]:
@@ -720,33 +789,40 @@ def main() -> int:
     rows: list[tuple[str, str, str]] = []
     all_errors: dict[str, list[str]] = {}
 
-    def report(name: str, errors: list[str], detail: str) -> None:
+    def report(name: str, verify, *given) -> None:
+        # A file that is broken or lacks a field fails; it does not end the check of the others.
+        try:
+            errors, detail = verify(*given)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError, statistics.StatisticsError) as err:
+            errors, detail = [f"cannot be checked: {type(err).__name__}: {err}"], "UNREADABLE"
         rows.append((name, "FAIL" if errors else "PASS", detail))
         if errors:
             all_errors[name.strip()] = errors
 
-    report("proof.json", *verify_proof_json(rdir / "proof.json"))
+    def paired(name: str) -> dict:
+        return load_json(rdir / name)
 
-    errors, detail, single_doc = verify_single_ab(rdir / "proof_ab_kernel.json")
-    report("proof_ab_kernel.json", errors, detail)
-    report("proof_ab_paired.json", *verify_paired_ab(rdir / "proof_ab_paired.json", args.min_pairs, single_doc))
+    report("proof.json", verify_proof_json, rdir / "proof.json")
+    report("proof_ab_kernel.json", verify_single_ab, rdir / "proof_ab_kernel.json")
+    report("proof_ab_paired.json", lambda: verify_paired_ab(rdir / "proof_ab_paired.json", args.min_pairs, paired("proof_ab_kernel.json")))
 
-    # Further sets of pairs, and what else each has to show.
-    for name, more in (
-        ("proof_ab_equal_ram.json", (verify_equal_ram, verify_guard)),
-        ("proof_redis.json", (verify_equal_ram, verify_guard, verify_redis)),
-        ("proof_ab_paired_worker_0.1.21.json", ()),
-        ("proof_ab_equal_ram_worker_0.1.21.json", (verify_equal_ram,)),
+    # Further sets of pairs, what else each has to show, and the set that ran the same modules.
+    for name, more, same_modules in (
+        ("proof_ab_equal_ram.json", (verify_equal_ram, verify_guard), "proof_ab_paired.json"),
+        ("proof_redis.json", (verify_equal_ram, verify_guard, verify_redis), "proof_ab_paired.json"),
+        ("proof_ab_paired_worker_0.1.21.json", (), None),
+        ("proof_ab_equal_ram_worker_0.1.21.json", (verify_equal_ram,), "proof_ab_paired_worker_0.1.21.json"),
     ):
-        report(name, *verify_paired_ab(rdir / name, args.min_pairs, None))
-        if (rdir / name).is_file():
-            doc = load_json(rdir / name)
-            for verify in more:
-                report(f"  {name}: {verify.__name__.removeprefix('verify_')}", *verify(doc))
+        report(name, verify_paired_ab, rdir / name, args.min_pairs, None)
+        for verify in more:
+            report(f"  {name}: {verify.__name__.removeprefix('verify_')}", lambda: verify(paired(name)))
+        if same_modules:
+            report(f"  {name}: modules", lambda: verify_same_modules(paired(name), paired(same_modules), same_modules))
 
-    report("repin.json", *verify_repin(rdir / "repin.json", (single_doc or {}).get("patched_ko_sha256")))
-    report("kernel_tests.log", *verify_kernel_tests_log(rdir / "kernel_tests.log", tests))
-    report("kasan_lockdep.log", *verify_kasan_lockdep_log(rdir / "kasan_lockdep.log", tests))
+    report("repin.json", lambda: verify_repin(rdir / "repin.json", paired("proof_ab_paired.json").get("patched_ko_sha256")))
+    report("kernel_tests.log", verify_kernel_tests_log, rdir / "kernel_tests.log", tests)
+    report("kasan_lockdep.log", verify_kasan_lockdep_log, rdir / "kasan_lockdep.log", tests)
+    report("virtax_suite.log", verify_suite_log, rdir / "virtax_suite.log")
 
     print_table(rows)
 

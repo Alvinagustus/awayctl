@@ -34,16 +34,17 @@ VIRTAX_KERNEL_HEADERS=/usr/src/linux-headers-$(uname -r) cargo test --lib
 VIRTAX_KERNEL_HEADERS=/usr/src/linux-headers-$(uname -r) cargo test --tests --no-run
 ```
 
-The built module is written under `target/debug/build/virtax-host-module/*/out/module/virtax_host.ko`. `build.rs` automatically verifies Zig-to-C signatures (`externs.rs`) and kernel stack-frame budgets (`frames.rs`).
+The built module is written under the workspace's `../../target/debug/build/virtax-host-module/*/out/module/virtax_host.ko`. `build.rs` automatically verifies Zig-to-C signatures (`externs.rs`) and kernel stack-frame budgets (`frames.rs`).
 
 ## Safe Live Swap & Verification
 
 Always drain and verify zero active regions and zero put-away pages before unloading `virtax_host`:
 
 ```bash
-# Record stock module path for rollback
+# In worker/kernel. Record stock module path for rollback
 STOCK_KO=$(modinfo -n virtax_host)
-PATCHED_KO=$(ls -1t target/debug/build/virtax-host-module/*/out/module/virtax_host.ko | head -n 1)
+PATCHED_KO=$(realpath "$(ls -1t ../../target/debug/build/virtax-host-module/*/out/module/virtax_host.ko | head -n 1)")
+[ -f "$PATCHED_KO" ] || echo "stop here: the module was not built"
 
 sudo awayctl audit --drain-check
 sudo systemctl stop virtax-worker.service virtax-storage.service
