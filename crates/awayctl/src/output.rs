@@ -8,6 +8,7 @@ use crate::attribution::{AttributionReport, Reconciliation};
 use crate::audit::{AuditReport, AuditSeverity};
 use crate::bytes::{format_bytes, format_bytes_exact, format_signed_bytes};
 use crate::config::WorkerPutAwayConfig;
+use crate::guard::{GuardEnd, GuardPass, GuardSummary};
 use crate::psi::MemoryPsi;
 use crate::watch::{WatchAction, WatchDecision};
 
@@ -94,6 +95,44 @@ macro_rules! outln {
 pub fn print_json<T: Serialize>(value: &T) -> anyhow::Result<()> {
     outln!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
+}
+
+/// One line of JSON, for output that is followed as it comes.
+pub fn print_json_line<T: Serialize>(value: &T) -> anyhow::Result<()> {
+    outln!("{}", serde_json::to_string(value)?);
+    Ok(())
+}
+
+pub fn print_guard_pass_human(pass: &GuardPass) {
+    outln!(
+        "pass {}: read {} of {} through in {:.1} ms; {} of it had been put away{}",
+        pass.pass,
+        format_bytes(pass.guarded_bytes),
+        pass.regions.join(", "),
+        pass.took_us as f64 / 1000.0,
+        format_bytes(pass.away_bytes_before),
+        if pass.failed_bytes > 0 {
+            format!("; {} could not be read", format_bytes(pass.failed_bytes))
+        } else {
+            String::new()
+        }
+    );
+}
+
+pub fn print_guard_summary_human(summary: &GuardSummary) {
+    outln!(
+        "guard ended ({}): {} passes in {:.1} s, mean {:.1} ms, slowest {:.1} ms, {:.1}% of one CPU; most put away between passes: {}",
+        match summary.end {
+            GuardEnd::Stopped => "stopped",
+            GuardEnd::Gone => "the VMs are gone",
+        },
+        summary.passes,
+        summary.elapsed_ms as f64 / 1000.0,
+        summary.mean_pass_us as f64 / 1000.0,
+        summary.slowest_pass_us as f64 / 1000.0,
+        100.0 * summary.cpu_ms as f64 / summary.elapsed_ms.max(1) as f64,
+        format_bytes(summary.most_away_bytes)
+    );
 }
 
 pub fn print_status_human(status: &StatusOutput) {

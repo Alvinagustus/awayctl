@@ -3,6 +3,7 @@ pub mod audit;
 pub mod bytes;
 pub mod cli;
 pub mod config;
+pub mod guard;
 pub mod metadata;
 pub mod output;
 pub mod psi;

@@ -25,6 +25,7 @@ pub const FEATURE_AWAY_STATS: u32 = 1 << 1;
 
 pub const ABI_VERSION_PATH: &str = "/sys/module/virtax_host/parameters/abi";
 pub const CONTROL_DEVICE_PATH: &str = "/dev/virtax-control";
+pub const MEMORY_DEVICE_PATH: &str = "/dev/virtax-memory";
 
 pub const IOCTL_HOLDS: libc::Ioctl = 0xC060_7808;
 pub const IOCTL_PUT_AWAY: libc::Ioctl = 0xD020_780B;
@@ -32,6 +33,10 @@ pub const IOCTL_HELD: libc::Ioctl = 0xC028_780C;
 pub const IOCTL_REGIONS: libc::Ioctl = 0xC028_7810;
 pub const IOCTL_REGION_PRIORITY: libc::Ioctl = 0xC050_7811;
 pub const IOCTL_AWAY_STATS: libc::Ioctl = 0xC068_7812;
+/// `TAKE` on `/dev/virtax-memory`, which numbers its ioctls apart from the control device.
+pub const IOCTL_TAKE: libc::Ioctl = 0xC050_7801;
+/// Takes a memory without sealing it against the worker's writes.
+pub const TAKE_OPEN: u32 = 1;
 
 /// Physical page run returned by `IOCTL_HOLDS`. `size` is in bytes.
 #[repr(C)]
@@ -141,6 +146,16 @@ impl Default for AbiListed {
     }
 }
 
+/// Request and response for `IOCTL_TAKE`. `size` is the memory's, in bytes, as answered.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AbiTake {
+    pub memory: [u8; NAME_LEN],
+    pub size: u64,
+    pub failure: u32,
+    pub mode: u32,
+}
+
 /// Request and response for additive `IOCTL_REGION_PRIORITY` (ioctl #17).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -192,6 +207,10 @@ const _: () = assert!(size_of::<AbiPutAway>() == 4128);
 const _: () = assert!(size_of::<AbiHeld>() == 40);
 const _: () = assert!(size_of::<AbiRegions>() == 40);
 const _: () = assert!(size_of::<AbiListed>() == 224);
+const _: () = assert!(size_of::<AbiTake>() == 80);
+const _: () = assert!(offset_of!(AbiTake, size) == 64);
+const _: () = assert!(offset_of!(AbiTake, failure) == 72);
+const _: () = assert!(offset_of!(AbiTake, mode) == 76);
 const _: () = assert!(size_of::<AbiRegionPriority>() == 80);
 const _: () = assert!(offset_of!(AbiRegionPriority, priority) == 64);
 const _: () = assert!(offset_of!(AbiRegionPriority, previous) == 68);

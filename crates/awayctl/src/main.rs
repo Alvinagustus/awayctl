@@ -1,16 +1,20 @@
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use awayctl::attribution::{build_attribution, sort_regions};
 use awayctl::audit::run_audit;
 use awayctl::bytes::parse_bytes;
-use awayctl::cli::{Cli, Command, PriorityArg};
+use awayctl::cli::{Cli, Command, GuardArgs, PriorityArg};
 use awayctl::config::load_worker_config;
+use awayctl::guard::{guard_until_stopped, GuardConfig};
 use awayctl::metadata::load_held_json_or_empty;
 use awayctl::output::{
-    print_audit_human, print_json, print_keep_human, print_layers_human, print_priority_human,
+    print_audit_human, print_guard_pass_human, print_guard_summary_human, print_json,
+    print_json_line, print_keep_human, print_layers_human, print_priority_human,
     print_status_human, print_top_human, StatusOutput,
 };
 use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
@@ -19,7 +23,7 @@ use awayctl::{
     execute_keep, execute_priority, resolve_backing_file, resolve_live_keep,
     resolve_priority_target, KeepSource,
 };
-use awayctl_sys::{DeviceControl, VirtaxControl};
+use awayctl_sys::{DeviceControl, DeviceMemory, VirtaxControl};
 use clap::Parser;
 
 fn main() -> ExitCode {
@@ -57,6 +61,69 @@ fn run_priority_command(
         print_json(&result)?;
     } else {
         print_priority_human(&result);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_guard_command(args: GuardArgs) -> Result<ExitCode> {
+    let control = DeviceControl::open_default()?;
+    let keep_bytes = match args.keep.as_deref().map(parse_bytes).transpose()? {
+        Some(keep) => Some(keep),
+        None => {
+            let worker_keep = match load_worker_config(&args.worker_config) {
+                Ok(cfg) => cfg.and_then(|c| c.keep_bytes),
+                Err(err) => {
+                    eprintln!("warning: {err}");
+                    None
+                }
+            };
+            let (keep, source, _) = resolve_live_keep(&control, worker_keep)?;
+            match source {
+                KeepSource::Kernel => eprintln!(
+                    "note: this module has REGION_PRIORITY(17); `awayctl pin` holds the memory without the cost of reading it"
+                ),
+                KeepSource::Config => {}
+                KeepSource::None => eprintln!(
+                    "warning: the keep in force is unknown; pass --keep so that guard can refuse memory that does not fit"
+                ),
+            }
+            keep
+        }
+    };
+    let (_, warning) = load_held_json_or_empty(&args.held_json);
+    if let Some(w) = warning {
+        eprintln!("warning: {w}");
+    }
+
+    let running = Arc::new(AtomicBool::new(true));
+    let flag = Arc::clone(&running);
+    ctrlc::set_handler(move || flag.store(false, Ordering::SeqCst))
+        .context("failed to register SIGINT/SIGTERM handler")?;
+
+    let summary = guard_until_stopped(
+        &control,
+        &DeviceMemory,
+        &mut || load_held_json_or_empty(&args.held_json).0,
+        &args.targets,
+        GuardConfig {
+            interval: Duration::from_millis(args.interval_ms),
+            keep_bytes,
+            report_every: Duration::from_secs(args.report),
+        },
+        &running,
+        &mut |pass| {
+            if args.json {
+                print_json_line(pass)?;
+            } else {
+                print_guard_pass_human(pass);
+            }
+            Ok(())
+        },
+    )?;
+    if args.json {
+        print_json_line(&summary)?;
+    } else {
+        print_guard_summary_human(&summary);
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -207,6 +274,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             PriorityArg::Pinned,
             args.json,
         ),
+
+        Command::Guard(args) => run_guard_command(args),
 
         Command::Watch(args) => {
             let min_keep_bytes = parse_bytes(&args.min_keep)?;

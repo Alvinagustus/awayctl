@@ -34,6 +34,8 @@ pub enum Command {
     Priority(PriorityArgs),
     /// Pin a region against eviction (alias for `priority <region> pinned`)
     Pin(PinArgs),
+    /// Keep VMs' memory in RAM on a stock virtax_host.ko by reading it through over and over
+    Guard(GuardArgs),
     /// Closed-loop PSI + swap-room hysteresis controller for adaptive keep tuning
     Watch(WatchArgs),
 }
@@ -111,7 +113,8 @@ pub struct KeepArgs {
     #[arg(long, conflicts_with_all = ["size", "backing_file", "allow_zero"])]
     pub disable: bool,
 
-    /// Allow a keep below 8 KiB, 0 included. Running machines may stall under it: for a host with none
+    /// Allow a keep below 8 KiB, 0 included, which the module itself refuses from virtax 0.1.28 on.
+    /// Running machines may stall under it: for a host with none
     #[arg(long)]
     pub allow_zero: bool,
 
@@ -153,6 +156,35 @@ pub struct PinArgs {
     #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
     pub held_json: PathBuf,
 
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct GuardArgs {
+    /// Virtax machine IDs (mch_*) or kernel region names (e.g., region-1)
+    #[arg(required = true)]
+    pub targets: Vec<String>,
+
+    /// Time from the start of one pass over the memory to the start of the next
+    #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u64).range(1..=60_000))]
+    pub interval_ms: u64,
+
+    /// The keep in force, when it was changed by hand on a stock module (default: AWAY_STATS(18), or worker.toml's)
+    #[arg(long)]
+    pub keep: Option<String>,
+
+    /// Seconds between two reports
+    #[arg(long, default_value_t = 10)]
+    pub report: u64,
+
+    #[arg(long, default_value = DEFAULT_WORKER_CONFIG_PATH)]
+    pub worker_config: PathBuf,
+
+    #[arg(long, default_value = DEFAULT_HELD_JSON_PATH)]
+    pub held_json: PathBuf,
+
+    /// One JSON object a line: a pass each report, then the summary
     #[arg(long)]
     pub json: bool,
 }

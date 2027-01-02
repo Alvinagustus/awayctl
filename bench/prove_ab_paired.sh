@@ -17,7 +17,7 @@ REF_RESULTS_PATH="${REF_RESULTS_PATH:-$RESULTS_DIR/proof_ab_kernel.json}"
 SINGLE_HARNESS="$REPO_ROOT/bench/prove_noisy_neighbor.sh"
 
 PAIRS="${PAIRS:-6}"
-VIRTAX_TARGET="${VIRTAX_TARGET:-v0.1.25}"
+VIRTAX_TARGET="${VIRTAX_TARGET:-v0.1.30}"
 MODULES_DIR="${MODULES_DIR:?set MODULES_DIR to what bench/build_modules.sh built}"
 STOCK_KO="$MODULES_DIR/stock.ko"
 PATCHED_KO="$MODULES_DIR/patched.ko"
@@ -192,6 +192,8 @@ metrics = {
 }
 
 keep_bytes = None
+guard_interval_ms = None
+guard_metrics = {}
 all_pairs_ok = True
 
 for idx, path in enumerate(pair_paths, start=1):
@@ -244,6 +246,23 @@ for idx, path in enumerate(pair_paths, start=1):
         "stock": stock,
         "patched": patched,
     }
+    if "guard" in raw:
+        pair_obj["guard_assertions"] = raw["guard_assertions"]
+        pair_obj["guard"] = raw["guard"]
+        guard_interval_ms = raw["guard_interval_ms"]
+        g = raw["guard"]
+        guard_p99 = float(g["vm_a"]["latency_under_pressure"]["p99_us"])
+        for key, value in {
+            "guard_vma_p99_us": guard_p99,
+            "guard_p99_speedup_ratio": stock_p99 / guard_p99,
+            "guard_vma_away_bytes": g["vm_a"]["away_bytes_peak_pressure"],
+            "guard_most_away_between_passes_bytes": g["guard"]["most_away_bytes"],
+            "guard_vmb_away_bytes": g["vm_b"]["away_bytes_peak_pressure"],
+            "guard_host_in_memory_bytes": g["host_mid"]["in_memory"],
+            "guard_mean_pass_us": g["guard"]["mean_pass_us"],
+            "guard_cpu_percent_of_one": 100.0 * g["guard"]["cpu_ms"] / g["guard"]["elapsed_ms"],
+        }.items():
+            guard_metrics.setdefault(key, []).append(value)
     pairs.append(pair_obj)
 
     metrics["stock_vma_p99_us"].append(stock_p99)
@@ -284,6 +303,8 @@ summary = {
     "patched_first_median_ratio": pf_med,
 }
 
+summary.update({key: summarize(values, 2) for key, values in guard_metrics.items()})
+
 all_pairs_passed = all_pairs_ok and balanced and (not any_exit_failed)
 
 doc = {
@@ -302,6 +323,8 @@ doc = {
     "summary": summary,
     "pairs": pairs,
 }
+if guard_interval_ms is not None:
+    doc["guard_interval_ms"] = guard_interval_ms
 
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(doc, f, indent=2)

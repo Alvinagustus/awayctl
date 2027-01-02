@@ -36,7 +36,7 @@ pub enum SysError {
         source: io::Error,
     },
 
-    #[error("ioctl {op} returned kernel failure code {code}")]
+    #[error("ioctl {op} returned kernel failure code {code}{}", meaning(*.code))]
     KernelFailure { op: &'static str, code: u32 },
 
     #[error("name '{name}' is invalid: {reason}")]
@@ -54,4 +54,33 @@ pub enum SysError {
 
     #[error("REGIONS pagination exceeded maximum page limit ({pages})")]
     RegionsLimitExceeded { pages: usize },
+}
+
+/// What the refusals of a `PUT_AWAY` mean that the module gives from virtax 0.1.27 and 0.1.28 on.
+fn meaning(code: u32) -> &'static str {
+    match code {
+        11 => ": the put-away file is kept in memory (tmpfs, ramfs or hugetlbfs)",
+        12 => ": keep is under two pages (8 KiB)",
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_put_away_says_why_and_an_unknown_code_stays_a_number() {
+        let text = |code| {
+            SysError::KernelFailure {
+                op: "PUT_AWAY",
+                code,
+            }
+            .to_string()
+        };
+        assert!(text(11)
+            .ends_with("code 11: the put-away file is kept in memory (tmpfs, ramfs or hugetlbfs)"));
+        assert!(text(12).ends_with("code 12: keep is under two pages (8 KiB)"));
+        assert!(text(7).ends_with("code 7"));
+    }
 }

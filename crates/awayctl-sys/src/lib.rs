@@ -1,5 +1,6 @@
 pub mod abi;
 pub mod error;
+pub mod guest;
 pub mod mock;
 
 pub use abi::{
@@ -10,6 +11,7 @@ pub use abi::{
     PATH_LEN, PRIORITY_BULK, PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_PINNED, PRIORITY_QUERY,
 };
 pub use error::SysError;
+pub use guest::{own_cpu_time, DeviceMemory, GuestMemory, ReadThrough};
 pub use mock::MockControl;
 
 use std::collections::BTreeMap;
@@ -867,6 +869,7 @@ mod tests {
         let files = [
             ("abi.rs", include_str!("abi.rs")),
             ("error.rs", include_str!("error.rs")),
+            ("guest.rs", include_str!("guest.rs")),
             ("lib.rs", include_str!("lib.rs")),
             ("mock.rs", include_str!("mock.rs")),
         ];

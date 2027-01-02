@@ -36,18 +36,21 @@ MODULES_DIR="${MODULES_DIR:?set MODULES_DIR to what bench/build_modules.sh built
 STOCK_KO="$MODULES_DIR/stock.ko"
 PATCHED_KO="$MODULES_DIR/patched.ko"
 ORDER="${ORDER:-stock_first}"
-VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.25}"
+VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.30}"
 KEEP_BYTES="${KEEP_BYTES:-268435456}" # 256MiB
 VMA_MB="${VMA_MB:-512}"
 VMB_MB="${VMB_MB:-1536}"
 PROBE_SAMPLES="${PROBE_SAMPLES:-2000}"
+# When set, a third arm runs on the stock module with `awayctl guard` on VM-A,
+# a pass every so many milliseconds.
+GUARD_MS="${GUARD_MS:-}"
 
 if [[ "$ORDER" != "stock_first" && "$ORDER" != "patched_first" ]]; then
   echo "error: ORDER must be 'stock_first' or 'patched_first', got '$ORDER'" >&2
   exit 1
 fi
 
-for var_name in KEEP_BYTES VMA_MB VMB_MB PROBE_SAMPLES; do
+for var_name in KEEP_BYTES VMA_MB VMB_MB PROBE_SAMPLES ${GUARD_MS:+GUARD_MS}; do
   val="${!var_name}"
   if [[ ! "$val" =~ ^[0-9]+$ || "$val" -eq 0 ]]; then
     echo "error: $var_name must be a positive integer, got '$val'" >&2
@@ -345,7 +348,7 @@ CEOF
 }
 
 run_scenario() {
-  local mode="$1" # stock | patched
+  local mode="$1" # stock | guard | patched
   local out_json="$2"
   echo "=========================================="
   echo "[run:$mode] starting A/B scenario (keep=${KEEP_BYTES} B, VM-A=${VMA_MB}MiB, VM-B=${VMB_MB}MiB)"
@@ -405,6 +408,11 @@ run_scenario() {
   fi
   echo "[run:$mode] VM-A warmed and baseline recorded"
 
+  if [[ "$mode" == "guard" ]]; then
+    sudo "$AWAYCTL" guard "$reg_a" --interval-ms "$GUARD_MS" --keep "$KEEP_BYTES" --report 1 --json \
+      > "$TMP_DIR/guard.jsonl" 2> "$TMP_DIR/guard.err" &
+  fi
+
   # Lower host keep to 256MiB and launch VM-B noisy neighbor (1.5 GiB streaming writer).
   sudo "$AWAYCTL" keep "$KEEP_BYTES" --json >/dev/null
   vx machine exec --no-terminal "$m_b" -- /bin/sh -c "nohup /tmp/noisy ${VMB_MB} > /tmp/vmb_noisy.out 2>&1 &" || true
@@ -444,13 +452,19 @@ run_scenario() {
   vmb_metrics_post="$(get_region_metrics "$m_b")"
   status_after="$(sudo "$AWAYCTL" status --json)"
 
+  if [[ "$mode" == "guard" ]]; then
+    # Matches awayctl itself, not the sudo that started it.
+    sudo pkill -TERM -f "^$AWAYCTL guard $reg_a " || true
+    wait "$!" || { echo "error: awayctl guard failed: $(cat "$TMP_DIR/guard.err")" >&2; exit 1; }
+  fi
+
   # Stop VM-B writer cleanly.
   vx machine exec --no-terminal "$m_b" -- /bin/sh -c "touch /tmp/stop_noisy" >/dev/null 2>&1 || true
 
   # Save per-run JSON.
   python3 - "$out_json" "$mode" "$m_a" "$m_b" "$reg_a" "$reg_b" \
     "$vma_metrics_pre" "$vmb_metrics_pre" "$vma_metrics_post" "$vmb_metrics_post" \
-    "$status_mid" "$status_after" "$stats_before" "$probe_out" <<'PYEOF'
+    "$status_mid" "$status_after" "$stats_before" "$probe_out" "$TMP_DIR/guard.jsonl" <<'PYEOF'
 import json, re, sys
 
 out_path, mode, m_a, m_b, reg_a, reg_b = sys.argv[1:7]
@@ -462,6 +476,10 @@ status_mid = json.loads(sys.argv[11])
 status_after = json.loads(sys.argv[12])
 status_before = json.loads(sys.argv[13])
 probe_text = sys.argv[14]
+guard = None
+if mode == "guard":
+    with open(sys.argv[15], "r", encoding="utf-8") as f:
+        guard = json.loads(f.read().splitlines()[-1])
 
 def parse_probe(label):
     m = re.search(rf"^{label}\s+p50_us=([0-9.]+)\s+p99_us=([0-9.]+)\s+max_us=([0-9.]+)\s+samples=(\d+)", probe_text, re.M)
@@ -516,6 +534,8 @@ obj = {
     "away_stats": after_stats,
     "away_stats_delta": delta_stats,
 }
+if guard:
+    obj["guard"] = guard
 
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(obj, f, indent=2)
@@ -593,12 +613,14 @@ PATCHED_KO_SHA256="$(sha256sum "$PATCHED_KO" | awk '{print $1}')"
 if [[ "$ORDER" == "stock_first" ]]; then
   swap_module "$STOCK_KO" "stock"
   run_scenario "stock" "$TMP_DIR/run_stock.json"
+  [[ -z "$GUARD_MS" ]] || run_scenario "guard" "$TMP_DIR/run_guard.json"
   swap_module "$PATCHED_KO" "patched"
   run_scenario "patched" "$TMP_DIR/run_patched.json"
 else
   swap_module "$PATCHED_KO" "patched"
   run_scenario "patched" "$TMP_DIR/run_patched.json"
   swap_module "$STOCK_KO" "stock"
+  [[ -z "$GUARD_MS" ]] || run_scenario "guard" "$TMP_DIR/run_guard.json"
   run_scenario "stock" "$TMP_DIR/run_stock.json"
 fi
 
@@ -612,7 +634,7 @@ elif grep -iE 'oops|bug:|warning:|rip:|call trace|soft lockup|hard lockup|deadlo
   DMESG_CLEAN=false
 fi
 
-python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$MODULES_DIR/modules.json" <<'PYEOF'
+python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$MODULES_DIR/modules.json" ${GUARD_MS:+"$TMP_DIR/run_guard.json" "$GUARD_MS"} <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
 
@@ -692,6 +714,21 @@ result = {
     "stock": stock,
     "patched": patched,
 }
+
+if len(sys.argv) > 12:
+    with open(sys.argv[12], "r", encoding="utf-8") as f:
+        guard = json.load(f)
+    guard_assertions = {
+        "guard_ran_on_the_stock_module": guard.get("keep_source") == "config",
+        "guard_vma_zero_away": guard["vm_a"]["away_bytes_peak_pressure"] == 0,
+        "guard_vmb_symmetric_pressure": guard["vm_b"]["away_bytes_peak_pressure"] >= 536870912,
+    }
+    result["guard_interval_ms"] = int(sys.argv[13])
+    result["guard_assertions"] = guard_assertions
+    result["all_assertions_passed"] = result["all_assertions_passed"] and all(guard_assertions.values())
+    result["guard"] = guard
+    print(json.dumps({"guard_assertions": guard_assertions, "guard": guard["guard"],
+                      "guard_vma_pressure": guard["vm_a"]["latency_under_pressure"]}, indent=2))
 
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(result, f, indent=2)
