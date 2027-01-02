@@ -1,0 +1,16 @@
+A reboot of the host, with the patched module installed and awayctl-repin.service enabled.
+awayctl: commit 9beea2e; module sha256 2a86e03a3278baf7951f0ade2d8e57f5e340d24536c7626f0d90810445f7f744; kernel 6.18.0-boxd8
+
+boot id before: 7d24c927-aca4-4b03-a17e-3689b80e0ff5
+boot id after : 4a50d78a-84fd-40c2-97c9-8c9a7a30dc01
+up since      : 2027-01-02 02:26:53 UTC
+
+$ sudo awayctl pins          (after the reboot, no command given before)
+mch_cc3552994a4ccd323eec: pinned (region-069f28593fcd912b-1)
+
+$ journalctl -b -o short-precise -u awayctl-repin -u virtax-worker     (the lines on this VM being started and on its pin)
+Jan 02 02:26:55.524132 awayctl-v30 awayctl[233]: mch_cc3552994a4ccd323eec: not on this host now
+Jan 02 02:26:57.382465 awayctl-v30 virtax-worker[231]: 2027-01-02T02:26:57.382415Z  INFO virtax.machine{otel.name="virtax.machine.start" virtax.machine.id=mch_cc3552994a4ccd32
+Jan 02 02:26:58.821200 awayctl-v30 virtax-worker[231]: 2027-01-02T02:26:58.821177Z  INFO virtax.machine{otel.name="virtax.machine.start" virtax.machine.id=mch_cc3552994a4ccd32
+Jan 02 02:26:59.531169 awayctl-v30 awayctl[233]: mch_cc3552994a4ccd323eec: pinned (region-069f28593fcd912b-1)
+Jan 02 02:27:00.502735 awayctl-v30 virtax-worker[231]: 2027-01-02T02:27:00.502674Z  INFO virtax_worker::inside: init began what the machine runs machine=mch_cc3552994a4ccd323e

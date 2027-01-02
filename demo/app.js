@@ -183,7 +183,7 @@ function figure(canvas, text, color) {
   }
 }
 
-function results(data, equal) {
+function results(data, equal, redis) {
   const {pairs, summary: s} = data, peak = p => p.vm_a.latency_under_pressure.p99_us, base = p => p.vm_a.latency_baseline.p99_us;
   $('versus').innerHTML = [['stock', `Stock Virtax ${data.virtax_target}`], ['patched', 'VM-A pinned with awayctl']].map(([mode, name]) => {
     const us = s[`${mode}_vma_p99_us`].median, text = `${number(us, us < 10 ? 2 : 0)} µs`;
@@ -230,6 +230,8 @@ function results(data, equal) {
   $('cost').textContent = `Pinning is not free. The pinned VM keeps its memory, so the server held ${mib(s.patched_host_in_memory_bytes.median, 0)} instead of ${mib(s.stock_host_in_memory_bytes.median, 0)} under the same ${mib(data.keep_bytes, 0)} limit.`;
   const e = equal.summary;
   $('guard').textContent = `With a ${mib(equal.keep_bytes, 0)} limit the VM fits, and the server holds the same memory every time. There stock reached ${number(e.stock_vma_p99_us.median)} µs, awayctl guard without the patch ${number(e.guard_vma_p99_us.median)} µs, and a pin ${number(e.patched_vma_p99_us.median, 2)} µs. Guarding took ${number(e.guard_cpu_percent_of_one.median)}% of one CPU.`;
+  const [stock, guarded, pinned] = ['stock', 'guard', 'patched'].map(arm => number(redis.summary[`${arm}_requests_per_second`].median));
+  $('redis').textContent = `With a Redis server in that VM and the same neighbor, it answered ${stock} requests a second on stock Virtax, ${guarded} with awayctl guard, and ${pinned} with a pin.`;
   $('stamp').textContent = `Linux ${data.kernel_release}, ${data.generated_at.slice(0, 10)}`;
   let seen = 0;
   new ResizeObserver(() => { const w = $('chart').clientWidth; if (w !== seen) { seen = w; paint(); chart(); } }).observe($('chart'));
@@ -357,10 +359,10 @@ async function load(file) {
   return file.endsWith('.json') ? response.json() : response.text();
 }
 async function start() {
-  const [data, equal, proof, ...texts] = await Promise.all(['proof_ab_paired.json', 'proof_ab_equal_ram.json', 'proof.json', ...FILES].map(load));
+  const [data, equal, redis, proof, ...texts] = await Promise.all(['proof_ab_paired.json', 'proof_ab_equal_ram.json', 'proof_redis.json', 'proof.json', ...FILES].map(load));
   await Promise.all(['700 20px Sans', '700 14px Mono'].map(f => document.fonts.load(f, 'µ')));
   machine(data);
-  results(data, equal);
+  results(data, equal, redis);
   logs(texts, data.pairs);
   shared(proof);
   tabs(watch(proof.proof_3_watch_hysteresis));

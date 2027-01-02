@@ -16,6 +16,8 @@ With **the same RAM on every side** (`keep = 768 MiB`, six order-swapped rounds 
 | `awayctl guard` | **0 B** in 6 of 6 | 123 us | 33% of one CPU |
 | `awayctl pin` | **0 B** in 6 of 6 | **2.01 us** | the kernel patch |
 
+With Redis in the important VM and the same neighbor, it answered **921** requests a second on stock Virtax, **5,273** with `guard` and **34,848** with `pin` ([six rounds](#redis-in-the-important-vm-resultsproof_redisjson)).
+
 The patch passes its 9 kernel tests under KASAN and lockdep. [All results](#live-proof).
 
 ![Human-mode CLI output of awayctl keep 256MiB and awayctl top captured live on Virtax 0.1.21](docs/assets/terminal-keep-top.png)
@@ -150,6 +152,7 @@ Touching a live hypervisor kernel module requires strict guardrails. `awayctl` e
     ├── proof_ab_equal_ram.json          # 6 pairs with keep = 768 MiB, where every host holds the same RAM: stock, guard and pin
     ├── proof_redis.json                  # The same three arms with Redis in the important VM
     ├── repin.json                        # Worker restart, hibernate, stop and module reload, without and with `repin`
+    ├── reboot.log                        # The same for one reboot of the host
     ├── proof_ab_kernel.json              # Reference single-pair A/B JSON (v0.1.30)
     ├── proof_ab_paired.json              # Full 6-pair order-swapped A/B dataset & aggregate summary (v0.1.30)
     └── proof_ab_*_worker_0.1.21.json     # The two A/B sets again on another server, whose worker is 0.1.21
@@ -305,6 +308,45 @@ VM-A is idle while the noisy VM writes, so on stock its pages are the coldest an
 GUARD_MS=500 KEEP_BYTES=805306368 MODULES_DIR=/var/tmp/awayctl-modules RESULTS_DIR=/tmp/equal-ram \
   PAIRED_RESULTS_PATH=results/proof_ab_equal_ram.json bash bench/prove_ab_paired.sh
 ```
+
+### Redis in the important VM (`results/proof_redis.json`)
+
+The same three arms and the same `keep = 768 MiB`, with a real server in place of the latency probe: VM-A runs Redis 8 filled with data, and one client inside it does 2,000 `GET`s of random keys while VM-B writes. Every `GET` has to find its key. Median and range of six order-swapped rounds:
+
+| | Requests per second | p99 | VM-A's memory on SSD |
+| :--- | :--- | :--- | :--- |
+| Stock Virtax | 921 (841 to 1,142) | 7,055 us (5,735 to 8,079) | 646 MiB |
+| `awayctl guard` | 5,273 (4,255 to 6,494) | 539 us (391 to 815) | 0 B in 6 of 6 |
+| `awayctl pin` | 34,848 (25,641 to 43,478) | 67 us (47 to 103) | 0 B in 6 of 6 |
+
+| Round | Order | Stock req/s | p99 | Guard req/s | p99 | Pin req/s | p99 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | stock-first | 895 | 7,455 us | 6,250 | 391 us | 25,641 | 103 us |
+| 2 | patched-first | 843 | 7,751 us | 4,292 | 735 us | 33,333 | 79 us |
+| 3 | stock-first | 947 | 6,655 us | 4,255 | 815 us | 43,478 | 47 us |
+| 4 | patched-first | 1,142 | 5,735 us | 4,630 | 623 us | 36,364 | 55 us |
+| 5 | stock-first | 841 | 8,079 us | 5,917 | 455 us | 42,553 | 47 us |
+| 6 | patched-first | 989 | 6,447 us | 6,494 | 423 us | 29,412 | 79 us |
+
+At rest, before the neighbor starts, Redis answered 28,169 to 46,512 requests a second over all 18 runs. `guard` took a median of 35% of one CPU. The client is in the same VM as Redis, so this is without a network, and it is one client that waits for each answer, so it shows latency and not the most Redis can do. VM-A is a 768 MiB VM, as large as `keep`, so the harness pins it with `--over-limit`.
+
+```bash
+WORKLOAD=redis GUARD_MS=500 KEEP_BYTES=805306368 MODULES_DIR=<from build_modules.sh> \
+  PAIRED_RESULTS_PATH=results/proof_redis.json RESULTS_DIR=/tmp/redis bash bench/prove_ab_paired.sh
+```
+
+### What a pin lives through (`results/repin.json`, `results/reboot.log`)
+
+[bench/prove_repin.sh](bench/prove_repin.sh) pins a VM, lets each of these happen, and keeps looking at its tier, first without `repin` and then with `awayctl-repin.service` and a pin saved with `--save`:
+
+| | Without `repin` | With `repin`: longest without the pin |
+| :--- | :--- | :--- |
+| Worker restart | stays pinned | 0 ms |
+| Hibernate and wake | pin lost | 105 ms |
+| Stop and start | pin lost | 962 ms |
+| Module reload | pin lost | 68 ms |
+
+A reboot of the whole host was tried once, with the patched module installed: Virtax started the VM again by itself, and it was pinned 0.7 s after the worker's last start line for it ([results/reboot.log](results/reboot.log)).
 
 ### Stock ABI v2 proofs (`results/proof.json`)
 

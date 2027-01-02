@@ -1,0 +1,81 @@
+{
+  "generated_at": "2027-01-02T02:26:05.618337+00:00",
+  "kernel_release": "6.18.0-boxd8",
+  "patched_ko_sha256": "2a86e03a3278baf7951f0ade2d8e57f5e340d24536c7626f0d90810445f7f744",
+  "passed": true,
+  "tier_after_unpin": "normal",
+  "events": [
+    {
+      "event": "restart_worker",
+      "service": false,
+      "region_before": "region-5f3d2f5ed712aa44-8",
+      "region_after": "region-5f3d2f5ed712aa44-8",
+      "tier_after": "pinned",
+      "unpinned_at_most_ms": 0,
+      "looks": 196
+    },
+    {
+      "event": "hibernate_and_wake",
+      "service": false,
+      "region_before": "region-5f3d2f5ed712aa44-8",
+      "region_after": "region-5f3d2f5ed712aa44-9",
+      "tier_after": "normal",
+      "unpinned_at_most_ms": null,
+      "looks": 132
+    },
+    {
+      "event": "stop_and_start",
+      "service": false,
+      "region_before": "region-5f3d2f5ed712aa44-9",
+      "region_after": "region-5f3d2f5ed712aa44-10",
+      "tier_after": "normal",
+      "unpinned_at_most_ms": null,
+      "looks": 184
+    },
+    {
+      "event": "reload_module",
+      "service": false,
+      "region_before": "region-5f3d2f5ed712aa44-10",
+      "region_after": "region-da9098756d409e3e-1",
+      "tier_after": "normal",
+      "unpinned_at_most_ms": null,
+      "looks": 254
+    },
+    {
+      "event": "restart_worker",
+      "service": true,
+      "region_before": "region-da9098756d409e3e-1",
+      "region_after": "region-da9098756d409e3e-1",
+      "tier_after": "pinned",
+      "unpinned_at_most_ms": 0,
+      "looks": 202
+    },
+    {
+      "event": "hibernate_and_wake",
+      "service": true,
+      "region_before": "region-da9098756d409e3e-1",
+      "region_after": "region-da9098756d409e3e-2",
+      "tier_after": "pinned",
+      "unpinned_at_most_ms": 105,
+      "looks": 132
+    },
+    {
+      "event": "stop_and_start",
+      "service": true,
+      "region_before": "region-da9098756d409e3e-2",
+      "region_after": "region-da9098756d409e3e-3",
+      "tier_after": "pinned",
+      "unpinned_at_most_ms": 962,
+      "looks": 183
+    },
+    {
+      "event": "reload_module",
+      "service": true,
+      "region_before": "region-da9098756d409e3e-3",
+      "region_after": "region-8f6d1dee9ed8026f-1",
+      "tier_after": "pinned",
+      "unpinned_at_most_ms": 68,
+      "looks": 244
+    }
+  ]
+}
