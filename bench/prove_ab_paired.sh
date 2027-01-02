@@ -194,6 +194,7 @@ metrics = {
 keep_bytes = None
 guard_interval_ms = None
 guard_metrics = {}
+rates = {}
 all_pairs_ok = True
 
 for idx, path in enumerate(pair_paths, start=1):
@@ -201,7 +202,7 @@ for idx, path in enumerate(pair_paths, start=1):
         raw = json.load(f)
 
     if keep_bytes is None:
-        keep_bytes = raw["keep_bytes"]
+        keep_bytes, workload = raw["keep_bytes"], raw["workload"]
         virtax_commit, patch_sha256 = raw["virtax_commit"], raw["patch_sha256"]
 
     order = raw["order"]
@@ -264,6 +265,10 @@ for idx, path in enumerate(pair_paths, start=1):
         }.items():
             guard_metrics.setdefault(key, []).append(value)
     pairs.append(pair_obj)
+    for arm in ("stock", "guard", "patched"):
+        under_pressure = raw.get(arm, {}).get("vm_a", {}).get("latency_under_pressure", {})
+        if "requests_per_second" in under_pressure:
+            rates.setdefault(f"{arm}_requests_per_second", []).append(under_pressure["requests_per_second"])
 
     metrics["stock_vma_p99_us"].append(stock_p99)
     metrics["patched_vma_p99_us"].append(patched_p99)
@@ -303,12 +308,13 @@ summary = {
     "patched_first_median_ratio": pf_med,
 }
 
-summary.update({key: summarize(values, 2) for key, values in guard_metrics.items()})
+summary.update({key: summarize(values, 2) for key, values in {**guard_metrics, **rates}.items()})
 
 all_pairs_passed = all_pairs_ok and balanced and (not any_exit_failed)
 
 doc = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
+    "workload": workload,
     "virtax_target": virtax_target,
     "kernel_release": kernel_release,
     "keep_bytes": keep_bytes,

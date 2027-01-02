@@ -23,7 +23,8 @@ use serde::Serialize;
 
 use crate::bytes::format_bytes;
 use crate::metadata::{build_layer_stack, HeldMetadata};
-use crate::resolve_priority_target;
+use crate::stop::rest;
+use crate::{most_held_under, resolve_priority_target};
 
 /// Runs nearer to each other than this are read as one: a page no layer has
 /// costs a read of the shared zero page, a call costs more.
@@ -32,10 +33,6 @@ const NEAR: u64 = 16 * PAGE_SIZE;
 /// The worker asks every 50 ms whether it can remove a stopped VM's memory,
 /// which it cannot while a pass has it. A longer pause always lets it in.
 pub const MIN_PAUSE: Duration = Duration::from_millis(60);
-
-/// Guarded memory may take this much of `keep`. What is left has to hold the
-/// working set of everything else on the host.
-const MOST_OF_KEEP_PERCENT: u64 = 90;
 
 /// A pass that finds more than this much put away is a lost one.
 const LOST_PERCENT: u64 = 10;
@@ -148,18 +145,6 @@ fn read_region(
     Ok(went_away(guest.read_through(&region.memory, &runs))?.map(|read| (bytes, read)))
 }
 
-/// Waits `pause`, or less when `running` is cleared.
-fn rest(pause: Duration, running: &AtomicBool) {
-    let until = Instant::now() + pause;
-    while running.load(Ordering::SeqCst) {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return;
-        }
-        std::thread::sleep(left.min(Duration::from_millis(50)));
-    }
-}
-
 /// Runs passes until `running` is cleared or the VMs are gone.
 ///
 /// `held` is asked before every pass, so that a VM named by its machine ID is
@@ -215,7 +200,7 @@ pub fn guard_until_stopped(
         empty = 0;
 
         if let Some(keep) = cfg.keep_bytes {
-            if pass.guarded_bytes > keep / 100 * MOST_OF_KEEP_PERCENT {
+            if pass.guarded_bytes > most_held_under(keep) {
                 bail!(
                     "the guarded memory ({}) does not fit in keep ({}) with room for anything else; raise keep, or guard fewer VMs",
                     format_bytes(pass.guarded_bytes),

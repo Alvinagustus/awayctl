@@ -6,7 +6,9 @@ pub mod config;
 pub mod guard;
 pub mod metadata;
 pub mod output;
+pub mod pins;
 pub mod psi;
+pub mod stop;
 pub mod watch;
 
 use std::path::Path;
@@ -18,6 +20,15 @@ use crate::cli::PriorityArg;
 use crate::config::{load_worker_config, WorkerPutAwayConfig};
 use crate::metadata::HeldMetadata;
 use crate::output::{KeepOutput, PriorityOutput};
+
+/// Memory that is held in RAM for some VMs, by `pin` or by `guard`, may take this
+/// much of keep. What is left has to hold the working set of everything else.
+pub const MOST_OF_KEEP_PERCENT: u64 = 90;
+
+/// How many bytes `pin` and `guard` may hold under `keep_bytes`.
+pub fn most_held_under(keep_bytes: u64) -> u64 {
+    (u128::from(keep_bytes) * u128::from(MOST_OF_KEEP_PERCENT) / 100) as u64
+}
 
 /// Resolve the active backing file path from `--backing-file` or `worker.toml`.
 /// Refuses an empty path unless `allow_disable` is true.

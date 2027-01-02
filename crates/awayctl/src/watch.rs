@@ -2,8 +2,6 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -13,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli::PsiMetric;
 use crate::output::KeepSource;
 use crate::psi::{read_memory_psi, MemoryPsi};
+use crate::stop::{rest, running_until_signalled};
 
 #[derive(Clone, Debug)]
 pub struct WatchConfig {
@@ -376,14 +375,6 @@ impl WatchController {
     }
 }
 
-fn sleep_interruptible(running: &AtomicBool, duration: Duration) {
-    let deadline = Instant::now() + duration;
-    while running.load(Ordering::SeqCst) && Instant::now() < deadline {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        thread::sleep(rem.min(Duration::from_millis(100)));
-    }
-}
-
 fn build_direct_decision(
     cfg: &WatchConfig,
     psi: &MemoryPsi,
@@ -478,12 +469,7 @@ pub fn run_watch(
     cfg: WatchConfig,
 ) -> Result<()> {
     let controller = WatchController::new(cfg)?;
-    let running = Arc::new(AtomicBool::new(true));
-    let flag = Arc::clone(&running);
-    ctrlc::set_handler(move || {
-        flag.store(false, Ordering::SeqCst);
-    })
-    .context("failed to register SIGINT/SIGTERM handler")?;
+    let running = running_until_signalled()?;
     watch_until_stopped(
         control,
         backing_file,
@@ -587,7 +573,7 @@ fn watch_until_stopped(
             )?;
             controller.record_change(now);
             emit_decision(out, &mut file_logger, json_mode, &init_decision)?;
-            sleep_interruptible(running, interval);
+            rest(interval, running);
         }
 
         while running.load(Ordering::SeqCst) {
@@ -611,7 +597,7 @@ fn watch_until_stopped(
             }
 
             emit_decision(out, &mut file_logger, json_mode, &decision)?;
-            sleep_interruptible(running, interval);
+            rest(interval, running);
         }
 
         Ok(())

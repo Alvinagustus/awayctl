@@ -6,6 +6,8 @@ Verifies:
   - results/proof_ab_kernel.json
   - results/proof_ab_paired.json
   - results/proof_ab_equal_ram.json
+  - results/proof_redis.json
+  - results/repin.json
   - results/proof_ab_paired_worker_0.1.21.json
   - results/proof_ab_equal_ram_worker_0.1.21.json
   - results/kernel_tests.log
@@ -507,7 +509,7 @@ def verify_guard(d: dict) -> tuple[list[str], str]:
     return errors, detail
 
 
-def verify_equal_ram(d: dict) -> list[str]:
+def verify_equal_ram(d: dict) -> tuple[list[str], str]:
     """Both modules had room for the pinned VM under the same keep, and both kept to it."""
     errors: list[str] = []
     keep = int(d.get("keep_bytes") or 0)
@@ -517,7 +519,51 @@ def verify_equal_ram(d: dict) -> list[str]:
             held = int(pair[mode]["host_mid"]["in_memory"])
             off = abs(held - keep) / keep if keep else 1.0
             check(errors, off <= 0.05, f"pair {pair.get('pair_index')} {mode}: host held {held} B, not within 5% of keep")
-    return errors
+    return errors, "every host held keep, within 5%"
+
+
+def verify_redis(d: dict) -> tuple[list[str], str]:
+    """Requests per second of the Redis in VM-A, recomputed from the raw runs."""
+    errors: list[str] = []
+    check(errors, d.get("workload") == "redis", f"workload is {d.get('workload')!r}, not 'redis'")
+    summary = d.get("summary") or {}
+    medians = {}
+    for arm in ("stock", "guard", "patched"):
+        rates = [float(p[arm]["vm_a"]["latency_under_pressure"]["requests_per_second"]) for p in d["pairs"]]
+        medians[arm] = statistics.median(rates)
+        told = summary.get(f"{arm}_requests_per_second") or {}
+        for name, value in (("median", medians[arm]), ("min", min(rates)), ("max", max(rates))):
+            check(errors, approx_eq(told.get(name, -1), value), f"summary {arm}_requests_per_second.{name} mismatch")
+    return errors, ", ".join(f"{arm}={rate:.0f} requests/s" for arm, rate in medians.items())
+
+
+# The events that give a VM another region, and with it another tier.
+LOSES_THE_PIN = {"restart_worker": False, "hibernate_and_wake": True, "stop_and_start": True, "reload_module": True}
+
+
+def verify_repin(path: Path, patched_sha: str | None) -> tuple[list[str], str]:
+    """A pin is lost where the README says so, and `repin` brings each one back."""
+    errors: list[str] = []
+    if not path.is_file():
+        return [f"missing file: {path}"], "MISSING"
+    d = load_json(path)
+    check(errors, d.get("passed") is True, "passed must be true")
+    check(errors, d.get("patched_ko_sha256") == patched_sha, "repin.json ran on another module than proof_ab_paired.json")
+    check(errors, d.get("tier_after_unpin") == "normal", "the VM was pinned again after unpin")
+    waits = []
+    for service in (False, True):
+        events = {e["event"]: e for e in d.get("events") or [] if e["service"] is service}
+        check(errors, events.keys() == LOSES_THE_PIN.keys(), f"service={service}: events are {sorted(events)}")
+        for name, event in events.items():
+            loses = LOSES_THE_PIN.get(name, False)
+            moved = event["region_before"] != event["region_after"]
+            check(errors, moved is loses, f"{name}, service={service}: region changed is {moved}")
+            tier = "normal" if loses and not service else "pinned"
+            check(errors, event["tier_after"] == tier, f"{name}, service={service}: tier is {event['tier_after']}, not {tier}")
+            if service:
+                check(errors, event["unpinned_at_most_ms"] is not None, f"{name}: never seen pinned")
+                waits.append(event["unpinned_at_most_ms"] or 0)
+    return errors, f"{len(waits)} events, unpinned for at most {max(waits, default=0)} ms"
 
 
 def check_modules(errors: list[str], d: dict) -> None:
@@ -659,50 +705,33 @@ def main() -> int:
     rows: list[tuple[str, str, str]] = []
     all_errors: dict[str, list[str]] = {}
 
-    e1, d1 = verify_proof_json(rdir / "proof.json")
-    rows.append(("proof.json", "PASS" if not e1 else "FAIL", d1))
-    if e1:
-        all_errors["proof.json"] = e1
+    def report(name: str, errors: list[str], detail: str) -> None:
+        rows.append((name, "FAIL" if errors else "PASS", detail))
+        if errors:
+            all_errors[name.strip()] = errors
 
-    e2, d2, single_doc = verify_single_ab(rdir / "proof_ab_kernel.json")
-    rows.append(("proof_ab_kernel.json", "PASS" if not e2 else "FAIL", d2))
-    if e2:
-        all_errors["proof_ab_kernel.json"] = e2
+    report("proof.json", *verify_proof_json(rdir / "proof.json"))
 
-    e3, d3 = verify_paired_ab(rdir / "proof_ab_paired.json", args.min_pairs, single_doc)
-    rows.append(("proof_ab_paired.json", "PASS" if not e3 else "FAIL", d3))
-    if e3:
-        all_errors["proof_ab_paired.json"] = e3
+    errors, detail, single_doc = verify_single_ab(rdir / "proof_ab_kernel.json")
+    report("proof_ab_kernel.json", errors, detail)
+    report("proof_ab_paired.json", *verify_paired_ab(rdir / "proof_ab_paired.json", args.min_pairs, single_doc))
 
-    equal_ram = rdir / "proof_ab_equal_ram.json"
-    e6, d6 = verify_paired_ab(equal_ram, args.min_pairs, None)
-    if equal_ram.is_file():
-        e6 += verify_equal_ram(load_json(equal_ram))
-    rows.append((equal_ram.name, "PASS" if not e6 else "FAIL", d6))
-    if equal_ram.is_file():
-        e7, d7 = verify_guard(load_json(equal_ram))
-        rows.append(("  its guard arm", "PASS" if not e7 else "FAIL", d7))
-        if e7:
-            all_errors["the guard arm of " + equal_ram.name] = e7
-    for name in ("proof_ab_paired_worker_0.1.21.json", "proof_ab_equal_ram_worker_0.1.21.json"):
-        e8, d8 = verify_paired_ab(rdir / name, args.min_pairs, None)
-        if "equal_ram" in name and (rdir / name).is_file():
-            e8 += verify_equal_ram(load_json(rdir / name))
-        rows.append((name, "PASS" if not e8 else "FAIL", d8))
-        if e8:
-            all_errors[name] = e8
-    if e6:
-        all_errors[equal_ram.name] = e6
+    # Further sets of pairs, and what else each has to show.
+    for name, more in (
+        ("proof_ab_equal_ram.json", (verify_equal_ram, verify_guard)),
+        ("proof_redis.json", (verify_equal_ram, verify_guard, verify_redis)),
+        ("proof_ab_paired_worker_0.1.21.json", ()),
+        ("proof_ab_equal_ram_worker_0.1.21.json", (verify_equal_ram,)),
+    ):
+        report(name, *verify_paired_ab(rdir / name, args.min_pairs, None))
+        if (rdir / name).is_file():
+            doc = load_json(rdir / name)
+            for verify in more:
+                report(f"  {name}: {verify.__name__.removeprefix('verify_')}", *verify(doc))
 
-    e4, d4 = verify_kernel_tests_log(rdir / "kernel_tests.log", tests)
-    rows.append(("kernel_tests.log", "PASS" if not e4 else "FAIL", d4))
-    if e4:
-        all_errors["kernel_tests.log"] = e4
-
-    e5, d5 = verify_kasan_lockdep_log(rdir / "kasan_lockdep.log", tests)
-    rows.append(("kasan_lockdep.log", "PASS" if not e5 else "FAIL", d5))
-    if e5:
-        all_errors["kasan_lockdep.log"] = e5
+    report("repin.json", *verify_repin(rdir / "repin.json", (single_doc or {}).get("patched_ko_sha256")))
+    report("kernel_tests.log", *verify_kernel_tests_log(rdir / "kernel_tests.log", tests))
+    report("kasan_lockdep.log", *verify_kasan_lockdep_log(rdir / "kasan_lockdep.log", tests))
 
     print_table(rows)
 

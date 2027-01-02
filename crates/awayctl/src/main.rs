@@ -1,23 +1,25 @@
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use awayctl::attribution::{build_attribution, sort_regions};
 use awayctl::audit::run_audit;
 use awayctl::bytes::parse_bytes;
-use awayctl::cli::{Cli, Command, GuardArgs, PriorityArg};
+use awayctl::cli::{
+    Cli, Command, GuardArgs, PinArgs, PinsArgs, PriorityArg, PriorityArgs, RepinArgs, UnpinArgs,
+};
 use awayctl::config::load_worker_config;
 use awayctl::guard::{guard_until_stopped, GuardConfig};
-use awayctl::metadata::load_held_json_or_empty;
+use awayctl::metadata::{load_held_json_or_empty, HeldMetadata};
 use awayctl::output::{
     print_audit_human, print_guard_pass_human, print_guard_summary_human, print_json,
     print_json_line, print_keep_human, print_layers_human, print_priority_human,
-    print_status_human, print_top_human, StatusOutput,
+    print_saved_pins_human, print_status_human, print_top_human, PriorityOutput, StatusOutput,
 };
+use awayctl::pins::{self, PinState, PinStore, SavedPin};
 use awayctl::psi::{read_memory_psi, DEFAULT_PSI_MEMORY_PATH};
+use awayctl::stop::running_until_signalled;
 use awayctl::watch::{resolve_initial_keep, resolve_restore_keep, run_watch, WatchConfig};
 use awayctl::{
     execute_keep, execute_priority, resolve_backing_file, resolve_live_keep,
@@ -37,32 +39,131 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_priority_command(
-    target: &str,
-    held_json: &Path,
-    tier: PriorityArg,
-    json_mode: bool,
-) -> Result<ExitCode> {
+/// held.json, with a warning on stderr when it cannot be read.
+fn held_or_warn(held_json: &Path) -> HeldMetadata {
     let (meta, warning) = load_held_json_or_empty(held_json);
     if let Some(w) = warning {
-        if target.starts_with("mch_") {
-            eprintln!("warning: {w}");
-        }
+        eprintln!("warning: {w}");
     }
-    let (region, from_machine) = resolve_priority_target(target, &meta)?;
-    if !json_mode {
-        if let Some(mch) = from_machine {
-            eprintln!("resolved machine '{mch}' -> region '{region}'");
-        }
+    meta
+}
+
+fn resolve_region(target: &str, meta: &HeldMetadata, json_mode: bool) -> Result<String> {
+    let (region, from_machine) = resolve_priority_target(target, meta)?;
+    if let Some(mch) = from_machine.filter(|_| !json_mode) {
+        eprintln!("resolved machine '{mch}' -> region '{region}'");
     }
-    let control = DeviceControl::open_default()?;
-    let result = execute_priority(&control, &region, tier)?;
+    Ok(region)
+}
+
+fn show_priority(result: &PriorityOutput, json_mode: bool) -> Result<ExitCode> {
     if json_mode {
-        print_json(&result)?;
+        print_json(result)?;
     } else {
-        print_priority_human(&result);
+        print_priority_human(result);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_priority_command(args: PriorityArgs) -> Result<ExitCode> {
+    let region = resolve_region(&args.region, &held_or_warn(&args.held_json), args.json)?;
+    let control = DeviceControl::open_default()?;
+    let result = match args.tier {
+        PriorityArg::Pinned => pins::pin(&control, &region, false)?,
+        tier => execute_priority(&control, &region, tier)?,
+    };
+    show_priority(&result, args.json)
+}
+
+fn run_pin_command(args: PinArgs) -> Result<ExitCode> {
+    let meta = held_or_warn(&args.held_json);
+    let region = resolve_region(&args.region, &meta, args.json)?;
+    let machine = args
+        .save
+        .then(|| {
+            let (machine, _) = meta.lookup_region(&region).with_context(|| {
+                format!("region '{region}' belongs to no machine in held.json, so its pin cannot be saved")
+            })?;
+            Ok::<_, anyhow::Error>(machine)
+        })
+        .transpose()?;
+    let result = pins::pin(&DeviceControl::open_default()?, &region, args.over_limit)?;
+    if let Some(machine) = machine {
+        PinStore::new(&args.pins_file).add(machine)?;
+        eprintln!(
+            "saved the pin of '{machine}' in {}",
+            args.pins_file.display()
+        );
+    }
+    show_priority(&result, args.json)
+}
+
+fn run_unpin_command(args: UnpinArgs) -> Result<ExitCode> {
+    let meta = held_or_warn(&args.held_json);
+    let machine = meta
+        .lookup_region(&args.region)
+        .map_or(args.region.as_str(), |(machine, _)| machine);
+    // Forgotten first, or a running `repin` could pin the VM again in between.
+    let forgotten = PinStore::new(&args.pins_file).remove(machine)?;
+    if forgotten {
+        eprintln!("forgot the saved pin of '{machine}'");
+        if !meta.machines.contains_key(machine) {
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    let region = resolve_region(&args.region, &meta, args.json)?;
+    let control = DeviceControl::open_default()?;
+    show_priority(
+        &execute_priority(&control, &region, PriorityArg::Normal)?,
+        args.json,
+    )
+}
+
+fn open_control() -> Result<Box<dyn VirtaxControl>> {
+    Ok(Box::new(DeviceControl::open_default()?))
+}
+
+fn run_pins_command(args: PinsArgs) -> Result<ExitCode> {
+    let saved = PinStore::new(&args.pins_file).load()?;
+    let pins = pins::saved_pins(&mut open_control, &held_or_warn(&args.held_json), &saved);
+    if args.json {
+        print_json(&pins)?;
+    } else {
+        print_saved_pins_human(&pins);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_repin_command(args: RepinArgs) -> Result<ExitCode> {
+    let store = PinStore::new(&args.pins_file);
+    let show = |pins: &[SavedPin]| {
+        if args.json {
+            print_json_line(&pins)?;
+        } else {
+            print_saved_pins_human(pins);
+        }
+        Ok(())
+    };
+    if args.watch {
+        let running = running_until_signalled()?;
+        pins::repin_until_stopped(
+            &mut open_control,
+            &mut || load_held_json_or_empty(&args.held_json).0,
+            &store,
+            Duration::from_millis(args.interval_ms),
+            &running,
+            &mut |pins| show(pins),
+        )?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let pins = pins::repin(
+        &mut open_control,
+        &held_or_warn(&args.held_json),
+        &store.load()?,
+    );
+    show(&pins)?;
+    let failed = |pin: &SavedPin| matches!(pin.state, PinState::Failed { .. });
+    Ok(ExitCode::from(u8::from(pins.iter().any(failed))))
 }
 
 fn run_guard_command(args: GuardArgs) -> Result<ExitCode> {
@@ -90,15 +191,8 @@ fn run_guard_command(args: GuardArgs) -> Result<ExitCode> {
             keep
         }
     };
-    let (_, warning) = load_held_json_or_empty(&args.held_json);
-    if let Some(w) = warning {
-        eprintln!("warning: {w}");
-    }
-
-    let running = Arc::new(AtomicBool::new(true));
-    let flag = Arc::clone(&running);
-    ctrlc::set_handler(move || flag.store(false, Ordering::SeqCst))
-        .context("failed to register SIGINT/SIGTERM handler")?;
+    held_or_warn(&args.held_json);
+    let running = running_until_signalled()?;
 
     let summary = guard_until_stopped(
         &control,
@@ -264,16 +358,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
 
-        Command::Priority(args) => {
-            run_priority_command(&args.region, &args.held_json, args.tier, args.json)
-        }
+        Command::Priority(args) => run_priority_command(args),
 
-        Command::Pin(args) => run_priority_command(
-            &args.region,
-            &args.held_json,
-            PriorityArg::Pinned,
-            args.json,
-        ),
+        Command::Pin(args) => run_pin_command(args),
+
+        Command::Unpin(args) => run_unpin_command(args),
+
+        Command::Pins(args) => run_pins_command(args),
+
+        Command::Repin(args) => run_repin_command(args),
 
         Command::Guard(args) => run_guard_command(args),
 

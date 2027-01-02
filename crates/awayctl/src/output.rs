@@ -9,6 +9,7 @@ use crate::audit::{AuditReport, AuditSeverity};
 use crate::bytes::{format_bytes, format_bytes_exact, format_signed_bytes};
 use crate::config::WorkerPutAwayConfig;
 use crate::guard::{GuardEnd, GuardPass, GuardSummary};
+use crate::pins::{PinState, SavedPin};
 use crate::psi::MemoryPsi;
 use crate::watch::{WatchAction, WatchDecision};
 
@@ -440,6 +441,20 @@ pub fn print_priority_human(res: &PriorityOutput) {
             res.previous,
             res.priority
         );
+    }
+}
+
+pub fn print_saved_pins_human(pins: &[SavedPin]) {
+    if pins.is_empty() {
+        outln!("no saved pins");
+    }
+    for SavedPin { machine_id, state } in pins {
+        match state {
+            PinState::NotHere => outln!("{machine_id}: not on this host now"),
+            PinState::Pinned { region } => outln!("{machine_id}: pinned ({region})"),
+            PinState::NotPinned { region } => outln!("{machine_id}: NOT pinned ({region})"),
+            PinState::Failed { reason } => outln!("{machine_id}: FAILED: {reason}"),
+        }
     }
 }
 

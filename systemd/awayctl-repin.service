@@ -1,0 +1,15 @@
+# Keeps the pins saved with `awayctl pin --save` in force.
+# Needs the patched virtax_host.ko. Install:
+#   sudo cp systemd/awayctl-repin.service /etc/systemd/system/
+#   sudo systemctl enable --now awayctl-repin
+[Unit]
+Description=Pin saved Virtax VMs again after they come back
+After=virtax-worker.service
+
+[Service]
+ExecStart=/usr/local/bin/awayctl repin --watch
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

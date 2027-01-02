@@ -30,8 +30,14 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AWAYCTL="${AWAYCTL:-$REPO_ROOT/target/release/awayctl}"
 RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/results}"
 RESULTS_PATH="${RESULTS_PATH:-$RESULTS_DIR/proof_ab_kernel.json}"
-BASE_DISK_NAME="${BASE_DISK_NAME:-spike-base}"
-ALPINE_IMAGE="public.ecr.aws/docker/library/alpine:latest"
+# What VM-A runs: `memory` reads random pages of its own memory, `redis` answers
+# random GETs of a data set of the same size. Each probe is called and answers alike.
+WORKLOAD="${WORKLOAD:-memory}"
+case "$WORKLOAD" in
+  memory) BASE_DISK_NAME="${BASE_DISK_NAME:-spike-base}" BASE_IMAGE="public.ecr.aws/docker/library/alpine:latest" ;;
+  redis) BASE_DISK_NAME="${BASE_DISK_NAME:-redis-base}" BASE_IMAGE="public.ecr.aws/docker/library/redis:8-alpine" ;;
+  *) echo "error: WORKLOAD must be 'memory' or 'redis', got '$WORKLOAD'" >&2; exit 1 ;;
+esac
 MODULES_DIR="${MODULES_DIR:?set MODULES_DIR to what bench/build_modules.sh built}"
 STOCK_KO="$MODULES_DIR/stock.ko"
 PATCHED_KO="$MODULES_DIR/patched.ko"
@@ -219,7 +225,7 @@ print(json.dumps({"region": "", "held_bytes": 0, "away_bytes": 0, "size_bytes": 
 ' "$mch_id"
 }
 
-build_latprobe() {
+build_memory_probe() {
   cat > "$TMP_DIR/latprobe.c" <<'CEOF'
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -311,6 +317,10 @@ CEOF
   chmod +x "$TMP_DIR/latprobe"
 }
 
+build_redis_probe() {
+  cp "$REPO_ROOT/bench/redis_probe.sh" "$TMP_DIR/latprobe"
+}
+
 build_noisy_writer() {
   cat > "$TMP_DIR/noisy.c" <<'CEOF'
 #define _GNU_SOURCE
@@ -386,7 +396,8 @@ run_scenario() {
   echo "[run:$mode] VM-A=$m_a (region=$reg_a), VM-B=$m_b (region=$reg_b)"
 
   if [[ "$mode" == "patched" ]]; then
-    sudo "$AWAYCTL" pin "$reg_a" --json > "$TMP_DIR/${mode}_pin_vma.json"
+    # VM-A is a large part of KEEP_BYTES here, or all of it, which `pin` refuses by itself.
+    sudo "$AWAYCTL" pin "$reg_a" --over-limit --json > "$TMP_DIR/${mode}_pin_vma.json"
     sudo "$AWAYCTL" priority "$reg_b" bulk --json > "$TMP_DIR/${mode}_prio_vmb.json"
     echo "[run:$mode] set VM-A=pinned, VM-B=bulk"
   fi
@@ -394,7 +405,7 @@ run_scenario() {
   local stats_before
   stats_before="$(sudo "$AWAYCTL" status --json)"
 
-  # Launch VM-A latency probe (warms 512 MiB and measures RAM baseline, then waits for /tmp/start_probe).
+  # Launch VM-A latency probe (fills VMA_MB MiB and measures RAM baseline, then waits for /tmp/start_probe).
   vx machine exec --no-terminal "$m_a" -- /bin/sh -c "nohup /tmp/latprobe ${VMA_MB} ${PROBE_SAMPLES} > /tmp/vma_probe.out 2>&1 &"
   for _ in $(seq 1 60); do
     if vx machine exec --no-terminal "$m_a" -- test -f /tmp/vma_ready >/dev/null 2>&1; then
@@ -485,7 +496,9 @@ def parse_probe(label):
     m = re.search(rf"^{label}\s+p50_us=([0-9.]+)\s+p99_us=([0-9.]+)\s+max_us=([0-9.]+)\s+samples=(\d+)", probe_text, re.M)
     if not m:
         return None
+    rate = re.search(rf"^{label}\s.* requests_per_second=([0-9.]+)", probe_text, re.M)
     return {
+        **({"requests_per_second": float(rate.group(1))} if rate else {}),
         "p50_us": float(m.group(1)),
         "p99_us": float(m.group(2)),
         "max_us": float(m.group(3)),
@@ -583,7 +596,7 @@ for d in json.load(sys.stdin).get('disks', []):
 " "$BASE_DISK_NAME")"
 
 if [[ -z "$BASE_DISK_ID" ]]; then
-  BASE_DISK_ID="$(vx --json disk from-image "$ALPINE_IMAGE" --name "$BASE_DISK_NAME" | json_get "id")"
+  BASE_DISK_ID="$(vx --json disk from-image "$BASE_IMAGE" --name "$BASE_DISK_NAME" | json_get "id")"
   vx disk wait "$BASE_DISK_ID"
 fi
 
@@ -600,8 +613,8 @@ if [[ "$ORIG_KEEP_FROM_HOST" =~ ^[0-9]+$ && "$ORIG_KEEP_FROM_HOST" -ge 8192 ]]; 
 fi
 echo "[setup] original host keep ceiling: ${ORIG_KEEP_BYTES} B"
 
-echo "[setup] building static guest probes (latprobe + noisy)..."
-build_latprobe
+echo "[setup] building guest probes ($WORKLOAD + noisy)..."
+"build_${WORKLOAD}_probe"
 build_noisy_writer
 
 DMESG_MARK="awayctl-ab: start $(date +%s%N)"
@@ -634,7 +647,7 @@ elif grep -iE 'oops|bug:|warning:|rip:|call trace|soft lockup|hard lockup|deadlo
   DMESG_CLEAN=false
 fi
 
-python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$MODULES_DIR/modules.json" ${GUARD_MS:+"$TMP_DIR/run_guard.json" "$GUARD_MS"} <<'PYEOF'
+python3 - "$TMP_DIR/run_stock.json" "$TMP_DIR/run_patched.json" "$RESULTS_PATH" "$DMESG_CLEAN" "$KEEP_BYTES" "$ORDER" "$VIRTAX_VERSION" "$KERNEL_RELEASE" "$STOCK_KO_SHA256" "$PATCHED_KO_SHA256" "$MODULES_DIR/modules.json" "$WORKLOAD" ${GUARD_MS:+"$TMP_DIR/run_guard.json" "$GUARD_MS"} <<'PYEOF'
 import json, sys
 from datetime import datetime, timezone
 
@@ -652,6 +665,7 @@ stock_ko_sha256 = sys.argv[9]
 patched_ko_sha256 = sys.argv[10]
 with open(sys.argv[11], "r", encoding="utf-8") as f:
     modules = json.load(f)
+workload = sys.argv[12]
 
 stock_vma_away = stock["vm_a"]["away_bytes_peak_pressure"]
 patched_vma_away = patched["vm_a"]["away_bytes_peak_pressure"]
@@ -684,6 +698,7 @@ assertions = {
 
 result = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
+    "workload": workload,
     "virtax_version": virtax_version,
     "kernel_release": kernel_release,
     "order": order,
@@ -715,15 +730,15 @@ result = {
     "patched": patched,
 }
 
-if len(sys.argv) > 12:
-    with open(sys.argv[12], "r", encoding="utf-8") as f:
+if len(sys.argv) > 13:
+    with open(sys.argv[13], "r", encoding="utf-8") as f:
         guard = json.load(f)
     guard_assertions = {
         "guard_ran_on_the_stock_module": guard.get("keep_source") == "config",
         "guard_vma_zero_away": guard["vm_a"]["away_bytes_peak_pressure"] == 0,
         "guard_vmb_symmetric_pressure": guard["vm_b"]["away_bytes_peak_pressure"] >= 536870912,
     }
-    result["guard_interval_ms"] = int(sys.argv[13])
+    result["guard_interval_ms"] = int(sys.argv[14])
     result["guard_assertions"] = guard_assertions
     result["all_assertions_passed"] = result["all_assertions_passed"] and all(guard_assertions.values())
     result["guard"] = guard
