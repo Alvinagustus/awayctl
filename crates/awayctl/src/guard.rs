@@ -235,7 +235,7 @@ pub fn guard_until_stopped(
             lost += 1;
             if lost == MOST_LOST {
                 bail!(
-                    "guard is losing: {} of {} was put away again between passes, {MOST_LOST} times in a row; raise keep or shorten --interval-ms",
+                    "guard is losing: {} of {} was put away again between passes, {MOST_LOST} times in a row; raise keep, or start guard before the other VMs need the memory",
                     format_bytes(pass.away_bytes_before),
                     format_bytes(pass.guarded_bytes)
                 );

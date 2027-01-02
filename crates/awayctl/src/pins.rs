@@ -5,7 +5,7 @@
 //! VMs when the host or the module starts anew. A saved pin names the machine
 //! instead, and `awayctl repin` sets it again on the region the machine has now.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
@@ -136,7 +136,7 @@ impl fmt::Display for OverLimit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "the VM's memory ({}) and the memory pinned already ({}) come to more than {MOST_OF_KEEP_PERCENT}% of keep ({})",
+            "what the VM may hold ({}) and what is pinned already ({}) come to more than {MOST_OF_KEEP_PERCENT}% of keep ({})",
             format_bytes(self.asked_bytes),
             format_bytes(self.pinned_bytes),
             format_bytes(self.keep_bytes),
@@ -146,19 +146,34 @@ impl fmt::Display for OverLimit {
 
 /// Whether pinning `region` would pin too much. A VM counts with its whole
 /// size and not with what it holds now, which for a fresh one is next to nothing.
+/// The layers of the saved point it was started from come on top, once for all
+/// pinned VMs that share them: a pin keeps those too, also where the VM has
+/// written pages of its own since.
 pub fn over_limit(
     control: &dyn VirtaxControl,
+    meta: &HeldMetadata,
     region: &str,
 ) -> Result<Option<OverLimit>, SysError> {
     let Some(keep_bytes) = control.away_stats()?.keep_bytes else {
         return Ok(None);
     };
     let (mut asked_bytes, mut pinned_bytes) = (0u64, 0u64);
+    let mut shared = BTreeSet::new();
     for listed in control.regions()?.entries {
         if listed.region == region {
             asked_bytes = listed.size_bytes;
         } else if priority_of(control, &listed.region)? == Some(RegionPriority::Pinned) {
             pinned_bytes = pinned_bytes.saturating_add(listed.size_bytes);
+            for layer in layers_under(meta, &listed.region) {
+                if shared.insert(layer) {
+                    pinned_bytes = pinned_bytes.saturating_add(layer_bytes(control, layer)?);
+                }
+            }
+        }
+    }
+    for layer in layers_under(meta, region) {
+        if shared.insert(layer) {
+            asked_bytes = asked_bytes.saturating_add(layer_bytes(control, layer)?);
         }
     }
     let fits = pinned_bytes.saturating_add(asked_bytes) <= most_held_under(keep_bytes);
@@ -167,6 +182,20 @@ pub fn over_limit(
         pinned_bytes,
         keep_bytes,
     }))
+}
+
+fn layers_under<'a>(meta: &'a HeldMetadata, region: &str) -> &'a [String] {
+    meta.lookup_region(region)
+        .map_or(&[], |(_, held)| held.under.as_slice())
+}
+
+/// What a layer holds, in RAM or put away.
+fn layer_bytes(control: &dyn VirtaxControl, layer: &str) -> Result<u64, SysError> {
+    match control.holds(layer) {
+        Ok(holds) => Ok(holds.total_bytes),
+        Err(err) if err.is_gone() => Ok(0),
+        Err(err) => Err(err),
+    }
 }
 
 /// The tier of a region, or none when its VM stopped since its name was read.
@@ -181,20 +210,35 @@ fn priority_of(
     }
 }
 
+/// Fails when pinning `region` would pin too much.
+pub fn within_limit(control: &dyn VirtaxControl, meta: &HeldMetadata, region: &str) -> Result<()> {
+    if let Some(over) = over_limit(control, meta, region)? {
+        bail!("refusing to pin '{region}': {over}; raise keep, or pin it anyway with `awayctl pin --over-limit`");
+    }
+    Ok(())
+}
+
 /// Pins `region`. One over the limit is refused, unless it is pinned already or
 /// `options` allow it.
 pub fn pin(
     control: &dyn VirtaxControl,
+    meta: &HeldMetadata,
     region: &str,
     options: PinOptions,
 ) -> Result<PriorityResult> {
-    let now = execute_priority(control, region, None)?;
-    if now.priority != RegionPriority::Pinned && !options.over_limit {
-        if let Some(over) = over_limit(control, region)? {
-            bail!("refusing to pin '{region}': {over}; raise keep, or pin it anyway with `awayctl pin --over-limit`");
-        }
+    let set = |tier| execute_priority(control, region, tier);
+    if options.over_limit || set(None)?.priority == RegionPriority::Pinned {
+        return set(Some(RegionPriority::Pinned));
     }
-    execute_priority(control, region, Some(RegionPriority::Pinned))
+    within_limit(control, meta, region)?;
+    let pinned = set(Some(RegionPriority::Pinned))?;
+    // Another command may have pinned a VM since the check. Of two that did so at
+    // once, the later one sees the other here.
+    if let Err(err) = within_limit(control, meta, region) {
+        set(Some(pinned.previous))?;
+        return Err(err);
+    }
+    Ok(pinned)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -279,7 +323,7 @@ pub fn repin(open: &mut Open<'_>, meta: &HeldMetadata, store: &PinStore) -> Resu
             let PinState::NotPinned { region } = state else {
                 return Ok(state);
             };
-            pin(control, &region, options)?;
+            pin(control, meta, &region, options)?;
             Ok(PinState::Pinned { region })
         })
     })
@@ -438,13 +482,19 @@ mod tests {
             Some(10 * GIB),
             &[("a", 5 * GIB), ("b", 4 * GIB), ("c", 4 * GIB + 1)],
         );
-        assert_eq!(over_limit(&control, "a").unwrap(), None);
+        assert_eq!(
+            over_limit(&control, &HeldMetadata::default(), "a").unwrap(),
+            None
+        );
         control
             .region_priority("a", Some(RegionPriority::Pinned))
             .unwrap();
-        assert_eq!(over_limit(&control, "b").unwrap(), None);
         assert_eq!(
-            over_limit(&control, "c").unwrap(),
+            over_limit(&control, &HeldMetadata::default(), "b").unwrap(),
+            None
+        );
+        assert_eq!(
+            over_limit(&control, &HeldMetadata::default(), "c").unwrap(),
             Some(OverLimit {
                 asked_bytes: 4 * GIB + 1,
                 pinned_bytes: 5 * GIB,
@@ -459,9 +509,41 @@ mod tests {
         control
             .region_priority("a", Some(RegionPriority::High))
             .unwrap();
-        assert_eq!(over_limit(&control, "b").unwrap(), None);
+        assert_eq!(
+            over_limit(&control, &HeldMetadata::default(), "b").unwrap(),
+            None
+        );
         let control = host(None, &[("a", 800 * GIB)]);
-        assert_eq!(over_limit(&control, "a").unwrap(), None);
+        assert_eq!(
+            over_limit(&control, &HeldMetadata::default(), "a").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_layers_of_a_saved_point_count_once_for_all_who_share_them() {
+        let mut control = host(
+            Some(10 * GIB),
+            &[("a", 2 * GIB), ("b", 3 * GIB), ("c", 2 * GIB)],
+        );
+        let point = awayctl_sys::LayerHolds {
+            layer: "point".to_string(),
+            runs: Vec::new(),
+            total_bytes: 4 * GIB,
+        };
+        control.holds.insert("point".to_string(), point);
+        let meta = parse_held_json(
+            r#"{"mch_a": {"regions": [{"name": "a", "under": ["point"]}]},
+                "mch_b": {"regions": [{"name": "b", "under": ["point"]}]}}"#,
+            "held.json",
+        )
+        .unwrap();
+        pin(&control, &meta, "a", WITHIN).unwrap();
+        // 2 + 4 of the point, and then 3: exactly the 9 GiB there are.
+        assert_eq!(over_limit(&control, &meta, "b").unwrap(), None);
+        pin(&control, &meta, "b", WITHIN).unwrap();
+        let over = over_limit(&control, &meta, "c").unwrap().unwrap();
+        assert_eq!((over.asked_bytes, over.pinned_bytes), (2 * GIB, 9 * GIB));
     }
 
     #[test]
@@ -497,18 +579,22 @@ mod tests {
     #[test]
     fn pin_refuses_what_is_over_the_limit_until_told_otherwise() {
         let control = host(Some(GIB), &[("a", GIB)]);
-        let refused = pin(&control, "a", WITHIN).unwrap_err().to_string();
+        let refused = pin(&control, &HeldMetadata::default(), "a", WITHIN)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("--over-limit"), "{refused}");
         assert_eq!(
             priority_of(&control, "a").unwrap(),
             Some(RegionPriority::Normal)
         );
         assert_eq!(
-            pin(&control, "a", OVER).unwrap().priority,
+            pin(&control, &HeldMetadata::default(), "a", OVER)
+                .unwrap()
+                .priority,
             RegionPriority::Pinned
         );
         // Pinned already, it can be asked for again.
-        assert!(pin(&control, "a", WITHIN).is_ok());
+        assert!(pin(&control, &HeldMetadata::default(), "a", WITHIN).is_ok());
     }
 
     #[test]

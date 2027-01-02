@@ -238,7 +238,7 @@ pub fn print_top_human(report: &AttributionReport) {
     }
 
     outln!(
-        "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
+        "{:<24} {:<27} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
         "MACHINE",
         "REGION",
         "PRIO",
@@ -249,13 +249,13 @@ pub fn print_top_human(report: &AttributionReport) {
         "SHARED",
         "DEPTH"
     );
-    outln!("{}", "-".repeat(113));
+    outln!("{}", "-".repeat(126));
 
     for r in &report.regions {
         outln!(
-            "{:<18} {:<20} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
-            truncate(&r.machine_id, 18),
-            truncate(&r.region, 20),
+            "{:<24} {:<27} {:>6} {:>11} {:>11} {:>11} {:>11} {:>11} {:>5}",
+            truncate(&r.machine_id, 24),
+            truncate(&r.region, 27),
             r.priority.as_deref().unwrap_or("-"),
             format_bytes(r.held_bytes),
             format_bytes(r.away_bytes),
@@ -334,8 +334,8 @@ pub fn print_audit_human(report: &AuditReport) {
     }
 
     outln!("");
-    outln!("{:<9} {:<22} {:<20} DETAIL", "SEVERITY", "KIND", "REGION");
-    outln!("{}", "-".repeat(96));
+    outln!("{:<9} {:<22} {:<27} DETAIL", "SEVERITY", "KIND", "REGION");
+    outln!("{}", "-".repeat(103));
     for f in &report.findings {
         let sev = match f.severity {
             AuditSeverity::Blocker => "BLOCKER",
@@ -344,10 +344,10 @@ pub fn print_audit_human(report: &AuditReport) {
         };
         let region = f.region.as_deref().unwrap_or("<global>");
         outln!(
-            "{:<9} {:<22} {:<20} {}",
+            "{:<9} {:<22} {:<27} {}",
             sev,
             f.kind,
-            truncate(region, 20),
+            truncate(region, 27),
             f.message
         );
     }
@@ -487,21 +487,34 @@ pub fn format_watch_line(d: &WatchDecision) -> String {
     )
 }
 
+/// Cuts the middle out of a long name: those of one worker differ at the end.
 fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
+    let count = s.chars().count();
+    if count <= max {
         return s.to_string();
     }
     let keep = max.saturating_sub(3);
-    let prefix: String = s.chars().take(keep).collect();
-    format!("{prefix}...")
+    let tail = keep / 2;
+    let start: String = s.chars().take(keep - tail).collect();
+    let end: String = s.chars().skip(count - tail).collect();
+    format!("{start}...{end}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{put_away_setting, write_line};
+    use super::{put_away_setting, truncate, write_line};
     use std::io::{self, ErrorKind, Write};
 
     struct Fails(ErrorKind);
+
+    #[test]
+    fn a_long_name_keeps_the_end_that_tells_it_apart() {
+        assert_eq!(truncate("region-12", 9), "region-12");
+        assert_eq!(
+            truncate("region-7d34f108c4f17889-12", 15),
+            "region...889-12"
+        );
+    }
 
     impl Write for Fails {
         fn write(&mut self, _: &[u8]) -> io::Result<usize> {

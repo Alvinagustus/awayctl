@@ -176,7 +176,7 @@ fn run_priority_command(args: PriorityArgs) -> Result<ExitCode> {
     let region = resolve_region(&args.region, &meta, args.json)?;
     let control = DeviceControl::open_default()?;
     let result = match args.tier.tier() {
-        Some(RegionPriority::Pinned) => pins::pin(&control, &region, PinOptions::default())?,
+        Some(RegionPriority::Pinned) => pins::pin(&control, &meta, &region, PinOptions::default())?,
         tier => execute_priority(&control, &region, tier)?,
     };
     show(args.json, &result, print_priority_human)
@@ -192,7 +192,12 @@ fn run_pin_command(args: PinArgs) -> Result<ExitCode> {
     let options = PinOptions {
         over_limit: args.over_limit,
     };
-    let result = pins::pin(&DeviceControl::open_default()?, &region, options)?;
+    let control = DeviceControl::open_default()?;
+    if args.save && !args.over_limit {
+        // Also when it is pinned already: `repin` would refuse it later.
+        pins::within_limit(&control, &meta, &region)?;
+    }
+    let result = pins::pin(&control, &meta, &region, options)?;
     if let Some(machine) = machine.filter(|_| args.save) {
         PinStore::new(&args.pins_file)
             .add(machine, options)
@@ -212,7 +217,8 @@ fn run_unpin_command(args: UnpinArgs) -> Result<ExitCode> {
         .lookup_region(&args.region)
         .map_or(args.region.as_str(), |(machine, _)| machine);
     // Forgotten first, or a running `repin` would pin the VM again.
-    if PinStore::new(&args.pins_file).remove(machine)? {
+    let forgot = PinStore::new(&args.pins_file).remove(machine);
+    if let Ok(true) = forgot {
         eprintln!("forgot the saved pin of '{machine}'");
         if locate(machine, &meta)?.is_none() {
             let gone = SavedPin {
@@ -225,6 +231,9 @@ fn run_unpin_command(args: UnpinArgs) -> Result<ExitCode> {
     let region = resolve_region(&args.region, &meta, args.json)?;
     let control = DeviceControl::open_default()?;
     let result = execute_priority(&control, &region, Some(RegionPriority::Normal))?;
+    forgot.with_context(|| {
+        format!("'{machine}' is unpinned, but a saved pin of it is not forgotten")
+    })?;
     show(args.json, &result, print_priority_human)
 }
 

@@ -5,6 +5,8 @@
 [Unit]
 Description=Pin saved Virtax VMs again after they come back
 After=virtax-worker.service
+# However often it fails, it is started again: VMs rely on it.
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/local/bin/awayctl repin --watch

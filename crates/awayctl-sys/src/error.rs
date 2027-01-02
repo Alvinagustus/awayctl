@@ -75,9 +75,11 @@ impl SysError {
     }
 }
 
-/// What the refusals of a `PUT_AWAY` mean that the module gives from virtax 0.1.27 and 0.1.28 on.
+/// What a refusal means. 11 and 12 are of `PUT_AWAY`, from virtax 0.1.27 and 0.1.28 on.
 fn meaning(code: u32) -> &'static str {
     match code {
+        NO_SUCH_LAYER => ": there is no such layer",
+        NO_SUCH_REGION => ": there is no such region",
         11 => ": the put-away file is kept in memory (tmpfs, ramfs or hugetlbfs)",
         12 => ": keep is under two pages (8 KiB)",
         _ => "",

@@ -138,7 +138,7 @@ pub fn resolve_priority_target(
         };
     }
     if target.starts_with("mch_") {
-        bail!("machine '{target}' not found in held.json; pass an explicit kernel region name");
+        bail!("machine '{target}' is not in held.json: it does not run on this host, or the file cannot be read");
     }
     Ok((target.to_string(), None))
 }
@@ -196,7 +196,14 @@ pub fn execute_keep(
         );
     }
     let keep_arg = if disabled { None } else { requested_keep_bytes };
-    let res = control.put_away(backing_file, keep_arg)?;
+    let res = control.put_away(backing_file, keep_arg).map_err(|err| {
+        let in_use = matches!(&err, SysError::Ioctl { source, .. } if source.kind() == std::io::ErrorKind::ResourceBusy);
+        let err = anyhow::Error::from(err);
+        if in_use {
+            return err.context("the put-away file holds pages of running VMs, so it can be neither left nor changed now");
+        }
+        err
+    })?;
     Ok(KeepOutput {
         file: backing_file.to_string(),
         disabled,

@@ -71,7 +71,7 @@ fn resolve_priority_target_adversarial_cases() {
 
     // Unknown mch_* fails with clear error.
     let err_unknown = resolve_priority_target("mch_does_not_exist", &meta).unwrap_err();
-    assert!(err_unknown.to_string().contains("not found in held.json"));
+    assert!(err_unknown.to_string().contains("not in held.json"));
 
     // Multi-region machine fails with list of regions.
     let err_multi = resolve_priority_target("mch_multi", &meta).unwrap_err();
