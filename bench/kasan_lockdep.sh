@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Usage: bench/kasan_lockdep.sh <debug-kernel-dir> <virtax-tree>
 #   <debug-kernel-dir>  what bench/build_debug_kernel.sh built
-#   <virtax-tree>       virtax v0.1.25 with patches/0001-*.patch applied
+#   <virtax-tree>       virtax v0.1.30 with patches/0001-*.patch applied
 # Needs: qemu-system-x86_64, /dev/kvm, cpio, mkfs.ext4, cargo and zig 0.17.1.
 
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH:/usr/sbin:/sbin"
@@ -98,7 +98,7 @@ chmod 755 "$ROOT/init"
 (cd "$ROOT" && find . | cpio --quiet -o -H newc | gzip -1) > "$WORK/initramfs.gz"
 
 truncate -s 4G "$WORK/disk.img"
-truncate -s 512M "$WORK/small.img"
+truncate -s 1536M "$WORK/small.img" # see bench/kernel_tests.sh
 mkfs.ext4 -q -F "$WORK/disk.img"
 mkfs.ext4 -q -F -m0 "$WORK/small.img"
 

@@ -51,7 +51,7 @@ function cell(c, kind, x, y, size, color, pip = '#000') {
 }
 
 // The two VMs of the benchmark. It warms VM-A, lowers keep to 256 MiB, then lets VM-B write.
-const CELL = 4 * 1048576, COLS = 32, RAM_ROWS = 6, SSD_ROWS = 11, START = .9, LENGTH = 5.2;
+const CELL = 4 * 1048576, COLS = 32, RAM_ROWS = 6, SSD_ROWS = 13, START = .9, LENGTH = 5.2;
 function story(place, pinned) {
   const r = random(pinned ? 11 : 7), cells = [], ram = [];
   const enter = (who, t, slot) => { const page = {who, t, moves: [{t, ram: true, slot}]}; cells.push(page); ram[slot] = page; };
@@ -183,7 +183,7 @@ function figure(canvas, text, color) {
   }
 }
 
-function results(data) {
+function results(data, equal) {
   const {pairs, summary: s} = data, peak = p => p.vm_a.latency_under_pressure.p99_us, base = p => p.vm_a.latency_baseline.p99_us;
   $('versus').innerHTML = [['stock', `Stock Virtax ${data.virtax_target}`], ['patched', 'VM-A pinned with awayctl']].map(([mode, name]) => {
     const us = s[`${mode}_vma_p99_us`].median, text = `${number(us, us < 10 ? 2 : 0)} µs`;
@@ -228,6 +228,8 @@ function results(data) {
     chart();
   }
   $('cost').textContent = `Pinning is not free. The pinned VM keeps its memory, so the server held ${mib(s.patched_host_in_memory_bytes.median, 0)} instead of ${mib(s.stock_host_in_memory_bytes.median, 0)} under the same ${mib(data.keep_bytes, 0)} limit.`;
+  const e = equal.summary;
+  $('guard').textContent = `With a ${mib(equal.keep_bytes, 0)} limit the VM fits, and the server holds the same memory every time. There stock reached ${number(e.stock_vma_p99_us.median)} µs, awayctl guard without the patch ${number(e.guard_vma_p99_us.median)} µs, and a pin ${number(e.patched_vma_p99_us.median, 2)} µs. Guarding took ${number(e.guard_cpu_percent_of_one.median)}% of one CPU.`;
   $('stamp').textContent = `Linux ${data.kernel_release}, ${data.generated_at.slice(0, 10)}`;
   let seen = 0;
   new ResizeObserver(() => { const w = $('chart').clientWidth; if (w !== seen) { seen = w; paint(); chart(); } }).observe($('chart'));
@@ -355,10 +357,10 @@ async function load(file) {
   return file.endsWith('.json') ? response.json() : response.text();
 }
 async function start() {
-  const [data, proof, ...texts] = await Promise.all(['proof_ab_paired.json', 'proof.json', ...FILES].map(load));
+  const [data, equal, proof, ...texts] = await Promise.all(['proof_ab_paired.json', 'proof_ab_equal_ram.json', 'proof.json', ...FILES].map(load));
   await Promise.all(['700 20px Sans', '700 14px Mono'].map(f => document.fonts.load(f, 'µ')));
   machine(data);
-  results(data);
+  results(data, equal);
   logs(texts, data.pairs);
   shared(proof);
   tabs(watch(proof.proof_3_watch_hysteresis));

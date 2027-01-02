@@ -1,6 +1,6 @@
 # `virtax_host.ko` Kernel Patch: Tiered Eviction & Away Telemetry
 
-This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.1.25` (`worker/kernel/`):
+This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.1.30` (`worker/kernel/`):
 
 - `0001-tiered-eviction-and-away-stats.patch`
 
@@ -24,7 +24,7 @@ This directory contains the reproducible patch against `boxd-sh/virtax` tag `v0.
 ```bash
 git clone https://github.com/boxd-sh/virtax.git virtax-src
 cd virtax-src
-git checkout -b feat/tiered-eviction-away-stats v0.1.25
+git checkout -b feat/tiered-eviction-away-stats v0.1.30
 git apply --check /path/to/awayctl/patches/0001-tiered-eviction-and-away-stats.patch
 git apply /path/to/awayctl/patches/0001-tiered-eviction-and-away-stats.patch
 
@@ -82,4 +82,4 @@ The patch changes files of [Virtax](https://github.com/boxd-sh/virtax), which st
 | `zig/abi.zig` | GPL-2.0-only OR MIT |
 | `src/*.rs`, `tests/memory/away.rs` | PolyForm Noncommercial 1.0.0 with the Virtax Small Company Exception |
 
-Virtax's [LICENSE](https://github.com/boxd-sh/virtax/blob/v0.1.25/LICENSE) and [REUSE.toml](https://github.com/boxd-sh/virtax/blob/v0.1.25/REUSE.toml) are what applies.
+Virtax's [LICENSE](https://github.com/boxd-sh/virtax/blob/v0.1.30/LICENSE) and [REUSE.toml](https://github.com/boxd-sh/virtax/blob/v0.1.30/REUSE.toml) are what applies.

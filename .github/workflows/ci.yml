@@ -32,12 +32,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Shallow clone virtax v0.1.25 and verify patch applies cleanly
+      - name: Shallow clone virtax v0.1.30 and verify patch applies cleanly
         run: |
-          git clone --depth 1 --branch v0.1.25 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.25
-          git -C /tmp/virtax-v0.1.25 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.25 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.25 diff --check
+          git clone --depth 1 --branch v0.1.30 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.30
+          git -C /tmp/virtax-v0.1.30 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.30 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.30 diff --check
       - name: Verify all proof and sanitizer artifacts offline
         run: python3 bench/verify_proof.py
 
@@ -61,10 +61,10 @@ jobs:
           /tmp/zig-x86_64-linux-0.17.1/zig version
       - name: Build patched virtax_host.ko and run 24 module ELF tests
         run: |
-          git clone --depth 1 --branch v0.1.25 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.25
-          git -C /tmp/virtax-v0.1.25 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          git -C /tmp/virtax-v0.1.25 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
-          cd /tmp/virtax-v0.1.25/worker/kernel
+          git clone --depth 1 --branch v0.1.30 https://github.com/boxd-sh/virtax.git /tmp/virtax-v0.1.30
+          git -C /tmp/virtax-v0.1.30 apply --check "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          git -C /tmp/virtax-v0.1.30 apply "${{ github.workspace }}/patches/0001-tiered-eviction-and-away-stats.patch"
+          cd /tmp/virtax-v0.1.30/worker/kernel
           export VIRTAX_KERNEL_HEADERS="/lib/modules/$(uname -r)/build"
           cargo test --lib
           TEST_BIN=$(cargo test --test memory --no-run --message-format=json | python3 -c 'import json,sys
@@ -75,7 +75,7 @@ jobs:
           echo "TEST_BIN=$TEST_BIN" >> "$GITHUB_ENV"
       - name: Load virtax_host.ko, run the live kernel tests and live awayctl E2E
         run: |
-          PATCHED_KO=$(find /tmp/virtax-v0.1.25 -name virtax_host.ko | head -n 1)
+          PATCHED_KO=$(find /tmp/virtax-v0.1.30 -name virtax_host.ko | head -n 1)
           echo "PATCHED_KO=$PATCHED_KO"
           echo "TEST_BIN=$TEST_BIN"
           test -f "$PATCHED_KO"

@@ -5,6 +5,8 @@ set -euo pipefail
 # is loaded now, on a host with no machine running. Exits non-zero if any fails.
 # Usage: bench/kernel_tests.sh <memory-test-binary> [test ...]
 # WORK_DIR has to be on a disk: put_away refuses a file on tmpfs.
+# Load the module anew first, or run `awayctl keep --disable`: a put_away the worker
+# left on makes the first test fail, because it ends with put_away off.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_BIN="$(realpath "${1:?usage: kernel_tests.sh <memory-test-binary> [test ...]}")"
@@ -21,9 +23,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A small file system of its own for the test that fills one.
+# A small file system of its own for the test that fills one. It has to have room for
+# the whole of that test's 1 GiB put-away file once the test makes room again: a page
+# brought back leaves its blocks in the file, so on a smaller one the disk can fill
+# for good, and the machine then waits for room that never comes.
 mkdir "$WORK/away" "$WORK/small"
-truncate -s 512M "$WORK/small.img"
+truncate -s 1536M "$WORK/small.img"
 /usr/sbin/mkfs.ext4 -q -F -m0 "$WORK/small.img"
 sudo mount -o loop "$WORK/small.img" "$WORK/small"
 

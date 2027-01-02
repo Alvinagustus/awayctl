@@ -18,5 +18,5 @@ test away::pinned_region_never_evicts ... virtax-try: the away thread reached at
 ok
 test away::region_priority_invalid_args_rejected ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 20.06s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 136 filtered out; finished in 12.68s
 

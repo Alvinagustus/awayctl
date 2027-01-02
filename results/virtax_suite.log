@@ -1,4 +1,4 @@
-Virtax's own memory suite (worker/kernel/tests/memory, v0.1.25), every test, on two modules
+Virtax's own memory suite (worker/kernel/tests/memory, v0.1.30), every test, on two modules
 built from the same release with the suite's test hooks (VIRTAX_MODULE_TEST_HOOKS=1).
 host: 6.18.0-boxd6
 
@@ -8,17 +8,20 @@ Three "ok" lines below are not a check by themselves. These return at once when 
   reading::a_running_machines_memory_is_read_through_the_module_and_through_a_mapping needs a
   running machine (VIRTAX_TRY_BENCH_MEMORY), which it was not given: NOT EXERCISED on either module.
 
-== stock: module sha256 bb6dc71bd8a282e7c49450dd55fb8dbc672a362df343c48efa17045c7ddc45dd
-away::*: test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 321.05s
-all other tests: test result: ok. 86 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 501.98s
+== stock: module sha256 3bc4c92bf7afa2b1dbc6ced7c3406b97cc8612a011557bc036e9b35be039b51b
+away::*: test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 93 filtered out; finished in 328.77s
+all other tests: test result: ok. 93 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 491.61s
 
-== patched: module sha256 d41df2f41376cbeaf9e9731e32f1c6bed292f49fb4e9f85690c87a7abcc5e9f8
-away::*: test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 330.44s
-all other tests: test result: ok. 86 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 484.00s
+== patched: module sha256 4de79b1b902dcfb7c490c9fcfc1e6286e49bb450b6b2bb216e771b10e715c66c
+away::*: test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 94 filtered out; finished in 342.19s
+all other tests: test result: ok. 93 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 479.90s
 
 == test by test (stock, patched)
+ok ok away::a_batch_begun_before_a_merge_and_finished_while_it_gathers_loses_no_byte
 ok ok away::a_batch_whose_write_back_fails_loses_nothing_and_its_pages_go_back_into_memory
+ok ok away::a_failed_write_back_is_learned_by_its_batch_whatever_a_bring_reads_meanwhile
 ok ok away::a_fault_that_puts_pages_away_inside_a_system_call_leaves_a_quarter_of_the_stack
+ok ok away::a_keep_under_two_pages_is_refused_and_two_pages_serve_every_fault
 ok ok away::a_layer_exported_with_a_page_that_cannot_be_read_back_fails_the_export
 ok ok away::a_layer_removed_frozen_or_forgotten_while_its_pages_are_written_back_gives_every_slot_back
 ok ok away::a_layer_saved_while_its_pages_are_put_away_is_whole_and_stays_put_away
@@ -26,11 +29,13 @@ ok ok away::a_machine_woken_with_half_its_memory_put_away_wakes_at_the_files_rat
 ok ok away::a_merge_brings_back_only_the_pages_it_takes
 ok ok away::a_merge_over_pages_put_away_keeps_every_byte
 ok ok away::a_merge_over_pages_put_away_leaves_the_modules_other_calls_answered
+ok ok away::a_merge_whose_bringing_back_stops_takes_the_pages_left_put_away_under_the_lock
 ok ok away::a_neighbour_mapped_with_a_page_brought_back_is_told_written_once_written_and_its_frozen_layer_keeps_its_bytes
 ok ok away::a_neighbour_mapped_with_a_page_brought_back_is_unmapped_before_a_write_through_another_mapping
 ok ok away::a_page_brought_back_by_another_machine_while_one_looks_for_it_is_found
 ok ok away::a_page_put_away_a_moment_ago_reads_right_while_its_batch_may_still_be_written_back
 ok ok away::a_page_read_out_is_never_another_page_put_away_in_its_slot_meanwhile
+ok ok away::a_put_away_file_on_a_file_system_in_memory_is_refused_and_what_was_under_way_is_left
 ok ok away::a_read_that_looked_at_its_entries_before_the_file_was_changed_for_a_smaller_one_reads_nothing_past_its_map
 ok ok away::a_touched_page_comes_back_as_it_was_and_what_was_untouched_longest_goes_first
 ok ok away::a_worker_killed_while_pages_are_put_away_loses_nothing_its_machine_wrote
@@ -82,6 +87,8 @@ ok ok freeze::a_region_is_frozen_forty_times_and_reads_every_page_from_the_layer
 ok ok freeze::freeze_and_written_hold_while_threads_write
 ok ok freeze::freeze_holds_a_running_machine_briefly
 ok ok freeze::two_written_calls_at_once_never_let_a_write_into_the_layer_a_freeze_froze
+ok ok fresh::a_first_write_to_a_page_held_as_zeros_takes_the_zero_page_out_of_every_mapping
+ok ok fresh::first_writes_to_pages_no_layer_has_take_nothing_out_of_sight
 ok ok given_back::a_slot_is_given_back_once_when_a_batch_fails_while_a_forget_empties_its_layer
 ok ok given_back::a_slot_is_given_back_once_when_a_batch_fails_while_a_holds_call_empties_its_layer
 ok ok given_back::a_slot_is_given_back_once_when_a_batch_fails_while_a_removal_empties_its_layer
@@ -95,6 +102,7 @@ ok ok handing::handed_memory_is_written
 ok ok held::a_freeze_while_written_is_held_mid_call_leaves_no_page_it_took_writable_into_the_frozen_layer
 ok ok holds::a_layers_runs_are_told_whole_when_the_heap_has_no_room_to_gather_them
 ok ok holds::holds_lists_what_a_layer_has_of_its_own
+ok ok layers::a_file_layers_runs_fail_when_a_look_for_its_data_fails
 ok ok layers::chains_three_and_four_deep_read_through_every_layer
 ok ok layers::layers_share_reads_and_keep_writes_apart
 ok ok laying::a_memory_taken_open_is_laid_into_until_its_taker_seals_it_and_the_seal_waits_for_writes_in_flight
@@ -112,7 +120,9 @@ ok ok locking::a_region_is_read_while_the_same_process_faults_on_it_and_mprotect
 ok ok locking::bytes_are_laid_from_a_faulting_regions_mapping_while_the_region_written_is_frozen_between_writes_and_no_thread_is_stuck
 ok ok locking::the_module_says_it_copies_to_and_from_callers_only_with_no_lock_held
 ok ok locking::written_pages_are_told_while_the_same_process_faults_on_the_region_and_mprotects_and_no_thread_is_stuck
+ok ok merge::a_merge_holds_up_no_other_call_while_it_gathers
 ok ok merge::a_merge_names_what_is_wrong_with_it
+ok ok merge::a_merge_whose_region_is_removed_while_it_gathers_is_refused
 ok ok merge::a_merged_layer_holds_only_the_pages_of_the_region_it_was_merged_in
 ok ok merge::merged_layers_give_every_byte_they_gave_to_the_machine_and_to_a_new_region
 ok ok moving::a_region_is_read_as_its_machine_sees_it_with_zero_runs_only_named
@@ -124,6 +134,8 @@ ok ok moving::rounds_of_written_pages_miss_nothing_a_running_machine_writes
 ok ok moving::rounds_read_through_the_module_miss_no_page_a_running_machine_writes_during_a_read
 ok ok moving::the_pages_written_since_last_asked_are_told_fast_for_large_regions
 ok ok moving::written_pages_are_told_in_pieces_no_larger_than_asked
+ok ok names::a_region_s_name_holds_the_module_s_load_and_two_of_one_load_share_it
+ok ok names::no_region_after_a_new_load_is_given_the_name_of_one_from_the_load_before
 ok ok reading::a_running_machines_memory_is_read_through_the_module_and_through_a_mapping
 ok ok reading::the_module_reads_a_region_its_machine_writes_as_fast_as_a_mapping_does
 ok ok release::a_page_given_back_after_it_was_read_is_told_written_again_and_reads_as_what_the_region_shows
@@ -141,12 +153,13 @@ ok ok storage_device::a_page_laid_over_one_put_away_gives_its_slot_back
 ok ok storage_device::a_received_layer_comes_in_through_the_storage_device
 ok ok storage_device::two_layers_handed_in_at_once_past_keep_both_come_in_whole
 
-== tests the patch adds, patched module only
+== the patch's own tests (patched)
 ok away::a_lower_keep_is_enforced_after_priorities_change
 ok away::all_pinned_exceeding_keep_does_not_deadlock
 ok away::away_stats_matches_live_keep_and_thrash_counters
 ok away::bulk_eviction_batches_contiguous_runs_under_pinned_soft_ceiling
 ok away::bulk_evicts_before_normal_and_high
 ok away::cow_shared_layer_inherits_max_priority
+ok away::keep_holds_with_a_pinned_region_when_the_file_takes_no_more_pages
 ok away::pinned_region_never_evicts
 ok away::region_priority_invalid_args_rejected

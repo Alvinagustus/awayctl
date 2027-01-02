@@ -49,7 +49,8 @@
       <div id="chart"></div>
       <div id="pair" class="ruled"></div>
       <p class="cost" id="cost"></p>
-      <p class="source"><span id="stamp"></span> <a href="./results/proof_ab_paired.json">proof_ab_paired.json</a></p>
+      <p class="cost" id="guard"></p>
+      <p class="source"><span id="stamp"></span> <a href="./results/proof_ab_paired.json">proof_ab_paired.json</a> <a href="./results/proof_ab_equal_ram.json">proof_ab_equal_ram.json</a></p>
     </section>
 
     <section class="band paper" id="commands">
@@ -62,6 +63,12 @@ Updated region 'region-13' eviction priority: normal -&gt; <i class="a">pinned</
 Updated region 'region-14' eviction priority: normal -&gt; <i class="b">bulk</i></pre>
       </article>
       <ol class="tiers" aria-label="Eviction order"><li><b>bulk</b>goes first</li><li><b>normal</b>the default</li><li><b>high</b>goes last</li><li><b>pinned</b>stays in RAM</li></ol>
+      <article>
+        <div><h3>Guard a VM without the patch</h3><p>awayctl reads the VM's memory twice a second, so Virtax finds it in use and moves another VM's. It costs CPU and is weaker than a pin.</p><p class="need">Works on stock Virtax</p></div>
+        <pre tabindex="0"><b>$ sudo awayctl guard mch_7e37878731f9ea2c9cc9</b>
+pass 1: read 100.52 MiB of region-835daa9c769ce826-3
+  through in <i>23.0 ms</i>; 0 B of it had been put away</pre>
+      </article>
       <article>
         <div><h3>Change the RAM limit live</h3><p>Set <code>keep</code>, the memory all VMs together may hold, while they run. The usual way is to edit the cluster file, then drain and restart the worker.</p><p class="need">Works on stock Virtax</p></div>
         <pre tabindex="0"><b>$ awayctl keep 256MiB</b>
@@ -119,7 +126,7 @@ mch_b7ab3a0d828... region-13   <i class="a">pinned</i>   95.98 MiB         0 B</
     <div>
       <h2>Run it on your worker</h2>
       <p>You need a Linux x86-64 Virtax worker with <code>put_away</code> set up, root, and Rust. The commands that need no patch work right away.</p>
-      <p>The <a href="https://github.com/Alvinagustus/awayctl/blob/main/patches/README.md">kernel patch</a> is for Virtax v0.1.25 and lacks two later upstream fixes that keep VMs apart. Use it to evaluate, not for VMs of different tenants.</p>
+      <p>The <a href="https://github.com/Alvinagustus/awayctl/blob/main/patches/README.md">kernel patch</a> is for Virtax v0.1.30. It is a prototype: a pin is lost when the worker restarts, and Virtax does not count pinned memory when it places VMs.</p>
     </div>
     <div class="copy"><button id="copy">Copy</button><pre id="commandsToCopy" tabindex="0">git clone https://github.com/Alvinagustus/awayctl.git
 cd awayctl

@@ -12,7 +12,7 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${1:?usage: build_modules.sh <work-dir>}"
-VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.25}"
+VIRTAX_VERSION="${VIRTAX_VERSION:-v0.1.30}"
 export VIRTAX_KERNEL_HEADERS="${VIRTAX_KERNEL_HEADERS:-/lib/modules/$(uname -r)/build}"
 
 mkdir -p "$WORK"

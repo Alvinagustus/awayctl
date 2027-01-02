@@ -1,40 +1,40 @@
 == stock.ko
 
 running 1 test
-test away::eviction_cost_by_region_count ... virtax-try: eviction cost: 0 other regions, no priority set: 17.24 us a page
-virtax-try: eviction cost: 64 other regions, no priority set: 17.42 us a page
-virtax-try: eviction cost: 256 other regions, no priority set: 17.31 us a page
-ok
+virtax-try: eviction cost: 0 other regions, no priority set: 15.91 us a page
+virtax-try: eviction cost: 64 other regions, no priority set: 15.66 us a page
+virtax-try: eviction cost: 256 other regions, no priority set: 17.63 us a page
+test away::eviction_cost_by_region_count ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 132 filtered out; finished in 1.82s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 144 filtered out; finished in 1.72s
 
 == patched.ko
 
 running 1 test
-test away::eviction_cost_by_region_count ... virtax-try: eviction cost: 0 other regions, no priority set: 17.10 us a page
-virtax-try: eviction cost: 64 other regions, no priority set: 18.64 us a page
-virtax-try: eviction cost: 256 other regions, no priority set: 21.44 us a page
-ok
+virtax-try: eviction cost: 0 other regions, no priority set: 16.69 us a page
+virtax-try: eviction cost: 64 other regions, no priority set: 18.56 us a page
+virtax-try: eviction cost: 256 other regions, no priority set: 21.06 us a page
+test away::eviction_cost_by_region_count ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 132 filtered out; finished in 1.95s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 144 filtered out; finished in 1.96s
 
 == stock.ko
 
 running 1 test
-test away::eviction_cost_by_region_count ... virtax-try: eviction cost: 0 other regions, no priority set: 18.11 us a page
-virtax-try: eviction cost: 64 other regions, no priority set: 17.80 us a page
-virtax-try: eviction cost: 256 other regions, no priority set: 18.60 us a page
-ok
+virtax-try: eviction cost: 0 other regions, no priority set: 18.06 us a page
+virtax-try: eviction cost: 64 other regions, no priority set: 17.63 us a page
+virtax-try: eviction cost: 256 other regions, no priority set: 17.25 us a page
+test away::eviction_cost_by_region_count ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 132 filtered out; finished in 1.90s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 144 filtered out; finished in 1.84s
 
 == patched.ko
 
 running 1 test
-test away::eviction_cost_by_region_count ... virtax-try: eviction cost: 0 other regions, no priority set: 15.66 us a page
-virtax-try: eviction cost: 64 other regions, no priority set: 16.58 us a page
-virtax-try: eviction cost: 256 other regions, no priority set: 19.90 us a page
-ok
+virtax-try: eviction cost: 0 other regions, no priority set: 17.54 us a page
+virtax-try: eviction cost: 64 other regions, no priority set: 18.28 us a page
+virtax-try: eviction cost: 256 other regions, no priority set: 20.62 us a page
+test away::eviction_cost_by_region_count ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 132 filtered out; finished in 1.80s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 144 filtered out; finished in 1.95s
 

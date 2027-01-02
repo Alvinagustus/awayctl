@@ -6,6 +6,8 @@ Verifies:
   - results/proof_ab_kernel.json
   - results/proof_ab_paired.json
   - results/proof_ab_equal_ram.json
+  - results/proof_ab_paired_worker_0.1.21.json
+  - results/proof_ab_equal_ram_worker_0.1.21.json
   - results/kernel_tests.log
   - results/kasan_lockdep.log
 """
@@ -459,6 +461,52 @@ def verify_paired_ab(path: Path, min_pairs: int, single_doc: dict | None) -> tup
     return errors, detail
 
 
+def verify_guard(d: dict) -> tuple[list[str], str]:
+    """The arm that ran `awayctl guard` on the stock module, recomputed from its raw runs."""
+    errors: list[str] = []
+    pairs = d.get("pairs") or []
+    p99, ratios, most_away, cpu = [], [], [], []
+    for index, pair in enumerate(pairs, start=1):
+        guard = pair.get("guard") or {}
+        if not guard:
+            return [f"pair {index} has no guard arm"], "MISSING"
+        vm_a, vm_b, ran = guard["vm_a"], guard["vm_b"], guard["guard"]
+        check(errors, guard.get("keep_source") == "config", f"pair {index}: guard did not run on the stock module")
+        check(errors, guard.get("away_stats") is None, f"pair {index}: guard's module has AWAY_STATS")
+        check(errors, vm_a["away_bytes_peak_pressure"] == 0, f"pair {index}: guard let VM-A's memory go")
+        check(
+            errors,
+            vm_b["away_bytes_peak_pressure"] >= SYMMETRIC_PRESSURE_MIN_BYTES,
+            f"pair {index}: VM-B was under too little pressure in the guard arm",
+        )
+        check(errors, ran.get("end") == "stopped" and ran.get("passes", 0) > 0, f"pair {index}: guard did not run to its stop")
+        check(
+            errors,
+            abs(guard["host_mid"]["in_memory"] - d["keep_bytes"]) <= d["keep_bytes"] * 0.05,
+            f"pair {index}: the guard host's memory is not near keep",
+        )
+        own = float(vm_a["latency_under_pressure"]["p99_us"])
+        p99.append(own)
+        ratios.append(float(pair["stock"]["vm_a"]["latency_under_pressure"]["p99_us"]) / own)
+        most_away.append(int(ran["most_away_bytes"]))
+        cpu.append(100.0 * ran["cpu_ms"] / ran["elapsed_ms"])
+    summary = d.get("summary") or {}
+    for key, values in (
+        ("guard_vma_p99_us", p99),
+        ("guard_p99_speedup_ratio", ratios),
+        ("guard_most_away_between_passes_bytes", most_away),
+        ("guard_cpu_percent_of_one", cpu),
+    ):
+        told = summary.get(key) or {}
+        for name, value in (("median", statistics.median(values)), ("min", min(values)), ("max", max(values))):
+            check(errors, approx_eq(told.get(name, -1), value), f"summary {key}.{name} mismatch")
+    detail = (
+        f"p99={statistics.median(p99):.2f}us, {statistics.median(ratios):.1f}x below stock, "
+        f"vma_away=0B, cpu={statistics.median(cpu):.0f}% of one"
+    )
+    return errors, detail
+
+
 def verify_equal_ram(d: dict) -> list[str]:
     """Both modules had room for the pinned VM under the same keep, and both kept to it."""
     errors: list[str] = []
@@ -631,6 +679,18 @@ def main() -> int:
     if equal_ram.is_file():
         e6 += verify_equal_ram(load_json(equal_ram))
     rows.append((equal_ram.name, "PASS" if not e6 else "FAIL", d6))
+    if equal_ram.is_file():
+        e7, d7 = verify_guard(load_json(equal_ram))
+        rows.append(("  its guard arm", "PASS" if not e7 else "FAIL", d7))
+        if e7:
+            all_errors["the guard arm of " + equal_ram.name] = e7
+    for name in ("proof_ab_paired_worker_0.1.21.json", "proof_ab_equal_ram_worker_0.1.21.json"):
+        e8, d8 = verify_paired_ab(rdir / name, args.min_pairs, None)
+        if "equal_ram" in name and (rdir / name).is_file():
+            e8 += verify_equal_ram(load_json(rdir / name))
+        rows.append((name, "PASS" if not e8 else "FAIL", d8))
+        if e8:
+            all_errors[name] = e8
     if e6:
         all_errors[equal_ram.name] = e6
 
